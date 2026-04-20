@@ -1,72 +1,965 @@
-from fastapi import FastAPI, APIRouter
+"""Smart Travel Planner - FastAPI Backend"""
+from fastapi import FastAPI, APIRouter, HTTPException, Request, Response, Depends, UploadFile, File, Form
+from fastapi.responses import StreamingResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
+import io
+import base64
 import logging
-from pathlib import Path
-from pydantic import BaseModel, Field, ConfigDict
-from typing import List
 import uuid
-from datetime import datetime, timezone
-
+import math
+import asyncio
+from pathlib import Path
+from datetime import datetime, timezone, timedelta, date
+from typing import List, Optional, Dict, Any, Literal
+from pydantic import BaseModel, Field, ConfigDict
+import httpx
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-# MongoDB connection
+# MongoDB
 mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
-# Create the main app without a prefix
-app = FastAPI()
+EMERGENT_LLM_KEY = os.environ.get('EMERGENT_LLM_KEY', '')
 
-# Create a router with the /api prefix
+app = FastAPI(title="Smart Travel Planner")
 api_router = APIRouter(prefix="/api")
 
 
-# Define Models
-class StatusCheck(BaseModel):
-    model_config = ConfigDict(extra="ignore")  # Ignore MongoDB's _id field
-    
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+# ============ MODELS ============
+class User(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    user_id: str
+    email: str
+    name: str
+    picture: Optional[str] = None
+    created_at: Optional[datetime] = None
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
 
-# Add your routes to the router instead of directly to app
+class Stop(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(default_factory=lambda: f"stop_{uuid.uuid4().hex[:12]}")
+    trip_id: str
+    day: int = 1
+    order: int = 0
+    time: Optional[str] = None  # "HH:MM"
+    name: str
+    type: Literal["attraction", "restaurant", "bar", "hotel", "transport", "other"] = "attraction"
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    address: Optional[str] = None
+    description: Optional[str] = None
+    photo_url: Optional[str] = None
+    rating: Optional[float] = None
+    notes: Optional[str] = None
+    duration_min: Optional[int] = 60  # time spent at stop
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class StopCreate(BaseModel):
+    trip_id: str
+    day: int = 1
+    time: Optional[str] = None
+    name: str
+    type: str = "attraction"
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    address: Optional[str] = None
+    description: Optional[str] = None
+    photo_url: Optional[str] = None
+    rating: Optional[float] = None
+    notes: Optional[str] = None
+    duration_min: Optional[int] = 60
+
+
+class StopUpdate(BaseModel):
+    day: Optional[int] = None
+    order: Optional[int] = None
+    time: Optional[str] = None
+    name: Optional[str] = None
+    type: Optional[str] = None
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    address: Optional[str] = None
+    description: Optional[str] = None
+    photo_url: Optional[str] = None
+    rating: Optional[float] = None
+    notes: Optional[str] = None
+    duration_min: Optional[int] = None
+
+
+class Trip(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(default_factory=lambda: f"trip_{uuid.uuid4().hex[:12]}")
+    user_id: str
+    title: str
+    destination: str
+    destination_lat: Optional[float] = None
+    destination_lng: Optional[float] = None
+    start_date: Optional[str] = None  # YYYY-MM-DD
+    end_date: Optional[str] = None
+    vibe: Literal["adventure", "relax", "budget", "luxury"] = "adventure"
+    preferred_transport: Literal["walk", "bike", "car", "moto", "transit", "plane"] = "walk"
+    cover_image: Optional[str] = None
+    notes: Optional[str] = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class TripCreate(BaseModel):
+    title: str
+    destination: str
+    destination_lat: Optional[float] = None
+    destination_lng: Optional[float] = None
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
+    vibe: str = "adventure"
+    preferred_transport: str = "walk"
+    cover_image: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class TripUpdate(BaseModel):
+    title: Optional[str] = None
+    destination: Optional[str] = None
+    destination_lat: Optional[float] = None
+    destination_lng: Optional[float] = None
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
+    vibe: Optional[str] = None
+    preferred_transport: Optional[str] = None
+    cover_image: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class Document(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(default_factory=lambda: f"doc_{uuid.uuid4().hex[:12]}")
+    trip_id: str
+    stop_id: Optional[str] = None
+    filename: str
+    content_type: str
+    data_base64: str  # stored inline for simplicity
+    ocr_data: Optional[Dict[str, Any]] = None
+    doc_type: Optional[str] = None  # flight, hotel, other
+    uploaded_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+# ============ AUTH HELPERS ============
+async def get_current_user(request: Request) -> User:
+    """REMINDER: DO NOT HARDCODE THE URL, OR ADD ANY FALLBACKS OR REDIRECT URLS, THIS BREAKS THE AUTH"""
+    token = request.cookies.get("session_token")
+    if not token:
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header.startswith("Bearer "):
+            token = auth_header.split(" ", 1)[1]
+    if not token:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+
+    session = await db.user_sessions.find_one({"session_token": token}, {"_id": 0})
+    if not session:
+        raise HTTPException(status_code=401, detail="Invalid session")
+
+    expires_at = session["expires_at"]
+    if isinstance(expires_at, str):
+        expires_at = datetime.fromisoformat(expires_at)
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at < datetime.now(timezone.utc):
+        raise HTTPException(status_code=401, detail="Session expired")
+
+    user_doc = await db.users.find_one({"user_id": session["user_id"]}, {"_id": 0})
+    if not user_doc:
+        raise HTTPException(status_code=401, detail="User not found")
+    return User(**user_doc)
+
+
+# ============ AUTH ROUTES ============
+class SessionRequest(BaseModel):
+    session_id: str
+
+
+@api_router.post("/auth/session")
+async def create_session(body: SessionRequest, response: Response):
+    """Exchange Emergent session_id for session_token"""
+    async with httpx.AsyncClient(timeout=15) as http:
+        r = await http.get(
+            "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data",
+            headers={"X-Session-ID": body.session_id},
+        )
+        if r.status_code != 200:
+            raise HTTPException(status_code=401, detail="Invalid session_id")
+        data = r.json()
+
+    email = data["email"]
+    # Upsert user
+    existing = await db.users.find_one({"email": email}, {"_id": 0})
+    if existing:
+        user_id = existing["user_id"]
+        await db.users.update_one(
+            {"user_id": user_id},
+            {"$set": {"name": data.get("name"), "picture": data.get("picture")}},
+        )
+    else:
+        user_id = f"user_{uuid.uuid4().hex[:12]}"
+        await db.users.insert_one({
+            "user_id": user_id,
+            "email": email,
+            "name": data.get("name", email),
+            "picture": data.get("picture"),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        })
+
+    session_token = data["session_token"]
+    expires_at = datetime.now(timezone.utc) + timedelta(days=7)
+    await db.user_sessions.insert_one({
+        "user_id": user_id,
+        "session_token": session_token,
+        "expires_at": expires_at.isoformat(),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    })
+
+    response.set_cookie(
+        key="session_token",
+        value=session_token,
+        httponly=True,
+        secure=True,
+        samesite="none",
+        path="/",
+        max_age=7 * 24 * 60 * 60,
+    )
+    return {"user_id": user_id, "email": email, "name": data.get("name"), "picture": data.get("picture")}
+
+
+@api_router.get("/auth/me", response_model=User)
+async def auth_me(user: User = Depends(get_current_user)):
+    return user
+
+
+@api_router.post("/auth/logout")
+async def logout(request: Request, response: Response):
+    token = request.cookies.get("session_token")
+    if token:
+        await db.user_sessions.delete_one({"session_token": token})
+    response.delete_cookie("session_token", path="/")
+    return {"ok": True}
+
+
+# ============ TRIPS ROUTES ============
+@api_router.get("/trips", response_model=List[Trip])
+async def list_trips(user: User = Depends(get_current_user)):
+    docs = await db.trips.find({"user_id": user.user_id}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    for d in docs:
+        if isinstance(d.get("created_at"), str):
+            d["created_at"] = datetime.fromisoformat(d["created_at"])
+    return docs
+
+
+@api_router.post("/trips", response_model=Trip)
+async def create_trip(body: TripCreate, user: User = Depends(get_current_user)):
+    trip = Trip(user_id=user.user_id, **body.model_dump())
+    doc = trip.model_dump()
+    doc["created_at"] = doc["created_at"].isoformat()
+    await db.trips.insert_one(doc)
+    return trip
+
+
+@api_router.get("/trips/{trip_id}", response_model=Trip)
+async def get_trip(trip_id: str, user: User = Depends(get_current_user)):
+    doc = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    if isinstance(doc.get("created_at"), str):
+        doc["created_at"] = datetime.fromisoformat(doc["created_at"])
+    return doc
+
+
+@api_router.patch("/trips/{trip_id}", response_model=Trip)
+async def update_trip(trip_id: str, body: TripUpdate, user: User = Depends(get_current_user)):
+    update = {k: v for k, v in body.model_dump().items() if v is not None}
+    if not update:
+        raise HTTPException(status_code=400, detail="No fields to update")
+    r = await db.trips.update_one({"id": trip_id, "user_id": user.user_id}, {"$set": update})
+    if r.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    return await get_trip(trip_id, user)
+
+
+@api_router.delete("/trips/{trip_id}")
+async def delete_trip(trip_id: str, user: User = Depends(get_current_user)):
+    r = await db.trips.delete_one({"id": trip_id, "user_id": user.user_id})
+    if r.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    await db.stops.delete_many({"trip_id": trip_id})
+    await db.documents.delete_many({"trip_id": trip_id})
+    return {"ok": True}
+
+
+# ============ STOPS ROUTES ============
+@api_router.get("/trips/{trip_id}/stops", response_model=List[Stop])
+async def list_stops(trip_id: str, user: User = Depends(get_current_user)):
+    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    docs = await db.stops.find({"trip_id": trip_id}, {"_id": 0}).sort([("day", 1), ("order", 1)]).to_list(1000)
+    for d in docs:
+        if isinstance(d.get("created_at"), str):
+            d["created_at"] = datetime.fromisoformat(d["created_at"])
+    return docs
+
+
+@api_router.post("/trips/{trip_id}/stops", response_model=Stop)
+async def create_stop(trip_id: str, body: StopCreate, user: User = Depends(get_current_user)):
+    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    # compute next order in the day
+    last = await db.stops.find({"trip_id": trip_id, "day": body.day}).sort("order", -1).to_list(1)
+    next_order = (last[0]["order"] + 1) if last else 0
+    data = body.model_dump()
+    data["trip_id"] = trip_id
+    stop = Stop(**data, order=next_order)
+    doc = stop.model_dump()
+    doc["created_at"] = doc["created_at"].isoformat()
+    await db.stops.insert_one(doc)
+    return stop
+
+
+@api_router.patch("/stops/{stop_id}", response_model=Stop)
+async def update_stop(stop_id: str, body: StopUpdate, user: User = Depends(get_current_user)):
+    stop = await db.stops.find_one({"id": stop_id}, {"_id": 0})
+    if not stop:
+        raise HTTPException(status_code=404, detail="Stop not found")
+    trip = await db.trips.find_one({"id": stop["trip_id"], "user_id": user.user_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    update = {k: v for k, v in body.model_dump().items() if v is not None}
+    if update:
+        await db.stops.update_one({"id": stop_id}, {"$set": update})
+    doc = await db.stops.find_one({"id": stop_id}, {"_id": 0})
+    if isinstance(doc.get("created_at"), str):
+        doc["created_at"] = datetime.fromisoformat(doc["created_at"])
+    return doc
+
+
+@api_router.delete("/stops/{stop_id}")
+async def delete_stop(stop_id: str, user: User = Depends(get_current_user)):
+    stop = await db.stops.find_one({"id": stop_id}, {"_id": 0})
+    if not stop:
+        raise HTTPException(status_code=404, detail="Stop not found")
+    trip = await db.trips.find_one({"id": stop["trip_id"], "user_id": user.user_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    await db.stops.delete_one({"id": stop_id})
+    # unlink docs
+    await db.documents.update_many({"stop_id": stop_id}, {"$set": {"stop_id": None}})
+    return {"ok": True}
+
+
+class ReorderItem(BaseModel):
+    stop_id: str
+    day: int
+    order: int
+
+
+class ReorderRequest(BaseModel):
+    items: List[ReorderItem]
+
+
+@api_router.post("/trips/{trip_id}/stops/reorder")
+async def reorder_stops(trip_id: str, body: ReorderRequest, user: User = Depends(get_current_user)):
+    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    for item in body.items:
+        await db.stops.update_one(
+            {"id": item.stop_id, "trip_id": trip_id},
+            {"$set": {"day": item.day, "order": item.order}},
+        )
+    return {"ok": True}
+
+
+# ============ NEAREST NEIGHBOR OPTIMIZATION ============
+def haversine_km(lat1, lng1, lat2, lng2):
+    R = 6371
+    dlat = math.radians(lat2 - lat1)
+    dlng = math.radians(lng2 - lng1)
+    a = math.sin(dlat / 2) ** 2 + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(dlng / 2) ** 2
+    return 2 * R * math.asin(math.sqrt(a))
+
+
+@api_router.post("/trips/{trip_id}/stops/optimize")
+async def optimize_route(trip_id: str, day: int, user: User = Depends(get_current_user)):
+    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    stops = await db.stops.find({"trip_id": trip_id, "day": day}, {"_id": 0}).to_list(500)
+    geo = [s for s in stops if s.get("lat") and s.get("lng")]
+    if len(geo) < 2:
+        return {"ok": True, "message": "Not enough geo-coded stops"}
+
+    # nearest neighbor starting from first geo-coded stop
+    ordered = [geo[0]]
+    remaining = geo[1:]
+    while remaining:
+        last = ordered[-1]
+        remaining.sort(key=lambda s: haversine_km(last["lat"], last["lng"], s["lat"], s["lng"]))
+        ordered.append(remaining.pop(0))
+    for idx, s in enumerate(ordered):
+        await db.stops.update_one({"id": s["id"]}, {"$set": {"order": idx}})
+    return {"ok": True, "reordered": [s["id"] for s in ordered]}
+
+
+# ============ ROUTING (OSRM) ============
+OSRM_PROFILES = {"walk": "foot", "bike": "bike", "car": "car", "moto": "car"}
+
+
+class RouteRequest(BaseModel):
+    from_lat: float
+    from_lng: float
+    to_lat: float
+    to_lng: float
+
+
+@api_router.post("/routing/times")
+async def compute_routing_times(body: RouteRequest):
+    """Return multi-modal travel times. Walk/Bike/Car/Moto via OSRM. Transit/Plane = external link."""
+    results: Dict[str, Any] = {}
+    coords = f"{body.from_lng},{body.from_lat};{body.to_lng},{body.to_lat}"
+    async with httpx.AsyncClient(timeout=10) as http:
+        async def fetch(mode: str, profile: str):
+            url = f"https://router.project-osrm.org/route/v1/{profile}/{coords}?overview=false"
+            try:
+                r = await http.get(url)
+                if r.status_code == 200:
+                    d = r.json()
+                    if d.get("routes"):
+                        route = d["routes"][0]
+                        return mode, {
+                            "duration_sec": int(route["duration"]),
+                            "distance_m": int(route["distance"]),
+                        }
+            except Exception as e:
+                logging.warning(f"OSRM error {mode}: {e}")
+            return mode, None
+
+        tasks = [fetch(m, p) for m, p in OSRM_PROFILES.items()]
+        for mode, data in await asyncio.gather(*tasks):
+            results[mode] = data
+
+    gmaps_base = f"https://www.google.com/maps/dir/?api=1&origin={body.from_lat},{body.from_lng}&destination={body.to_lat},{body.to_lng}"
+    results["transit"] = {"external_url": f"{gmaps_base}&travelmode=transit"}
+    results["plane"] = {"external_url": f"{gmaps_base}&travelmode=driving"}
+    results["gmaps_url"] = gmaps_base
+    return results
+
+
+# ============ CONFLICT DETECTION ============
+def parse_hhmm(t: str) -> Optional[int]:
+    try:
+        h, m = t.split(":")
+        return int(h) * 60 + int(m)
+    except Exception:
+        return None
+
+
+@api_router.get("/trips/{trip_id}/conflicts")
+async def detect_conflicts(trip_id: str, user: User = Depends(get_current_user)):
+    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    transport = trip.get("preferred_transport", "walk")
+    profile = OSRM_PROFILES.get(transport, "foot")
+    stops = await db.stops.find({"trip_id": trip_id}, {"_id": 0}).sort([("day", 1), ("order", 1)]).to_list(1000)
+
+    conflicts = []
+    by_day: Dict[int, list] = {}
+    for s in stops:
+        by_day.setdefault(s["day"], []).append(s)
+
+    async with httpx.AsyncClient(timeout=10) as http:
+        for day, day_stops in by_day.items():
+            for i in range(len(day_stops) - 1):
+                a = day_stops[i]
+                b = day_stops[i + 1]
+                if not (a.get("lat") and b.get("lat") and a.get("time") and b.get("time")):
+                    continue
+                t_a = parse_hhmm(a["time"])
+                t_b = parse_hhmm(b["time"])
+                if t_a is None or t_b is None:
+                    continue
+                gap_min = t_b - (t_a + (a.get("duration_min") or 0))
+                try:
+                    url = f"https://router.project-osrm.org/route/v1/{profile}/{a['lng']},{a['lat']};{b['lng']},{b['lat']}?overview=false"
+                    r = await http.get(url)
+                    if r.status_code == 200 and r.json().get("routes"):
+                        travel_sec = r.json()["routes"][0]["duration"]
+                        travel_min = int(travel_sec / 60)
+                        if travel_min > gap_min:
+                            conflicts.append({
+                                "day": day,
+                                "from_stop_id": a["id"],
+                                "to_stop_id": b["id"],
+                                "gap_min": gap_min,
+                                "travel_min": travel_min,
+                                "overshoot_min": travel_min - gap_min,
+                            })
+                except Exception as e:
+                    logging.warning(f"conflict calc error: {e}")
+    return {"conflicts": conflicts}
+
+
+# ============ PLACES (NOMINATIM) ============
+@api_router.get("/places/search")
+async def search_places(q: str, limit: int = 8):
+    async with httpx.AsyncClient(timeout=10, headers={"User-Agent": "SmartTravelPlanner/1.0"}) as http:
+        r = await http.get(
+            "https://nominatim.openstreetmap.org/search",
+            params={"q": q, "format": "json", "limit": limit, "addressdetails": 1},
+        )
+        if r.status_code != 200:
+            return {"results": []}
+        items = r.json()
+    return {
+        "results": [
+            {
+                "name": it.get("display_name", "").split(",")[0],
+                "display_name": it.get("display_name"),
+                "lat": float(it["lat"]),
+                "lng": float(it["lon"]),
+                "type": it.get("type"),
+                "address": it.get("display_name"),
+            }
+            for it in items
+        ]
+    }
+
+
+# ============ WIKIPEDIA (description + photo) ============
+@api_router.get("/places/wiki")
+async def place_wiki(name: str):
+    async with httpx.AsyncClient(timeout=10, follow_redirects=True) as http:
+        try:
+            r = await http.get(f"https://en.wikipedia.org/api/rest_v1/page/summary/{name}")
+            if r.status_code == 200:
+                d = r.json()
+                return {
+                    "title": d.get("title"),
+                    "description": d.get("extract"),
+                    "photo_url": (d.get("thumbnail") or {}).get("source") or (d.get("originalimage") or {}).get("source"),
+                }
+        except Exception:
+            pass
+    return {"title": name, "description": None, "photo_url": None}
+
+
+# ============ WEATHER (Open-Meteo) ============
+WEATHER_CODE_MAP = {
+    0: "clear", 1: "mainly_clear", 2: "partly_cloudy", 3: "overcast",
+    45: "fog", 48: "fog",
+    51: "drizzle", 53: "drizzle", 55: "drizzle",
+    61: "rain", 63: "rain", 65: "rain",
+    71: "snow", 73: "snow", 75: "snow",
+    80: "rain", 81: "rain", 82: "rain",
+    95: "thunder", 96: "thunder", 99: "thunder",
+}
+
+
+@api_router.get("/weather")
+async def get_weather(lat: float, lng: float, start_date: Optional[str] = None, end_date: Optional[str] = None):
+    """Return weather stylized for Apple Weather. Historical archive if dates are in past, else forecast."""
+    today = date.today()
+    async with httpx.AsyncClient(timeout=15) as http:
+        # Always get current/forecast (next 10 days)
+        fr = await http.get(
+            "https://api.open-meteo.com/v1/forecast",
+            params={
+                "latitude": lat,
+                "longitude": lng,
+                "current": "temperature_2m,weather_code,wind_speed_10m,relative_humidity_2m,apparent_temperature",
+                "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset",
+                "hourly": "temperature_2m,weather_code",
+                "timezone": "auto",
+                "forecast_days": 10,
+            },
+        )
+        forecast = fr.json() if fr.status_code == 200 else {}
+
+        historical = None
+        if start_date and end_date:
+            try:
+                sd = date.fromisoformat(start_date)
+                ed = date.fromisoformat(end_date)
+                if sd < today:
+                    # use archive for last year same dates as historical estimate
+                    ly_sd = sd.replace(year=sd.year - 1)
+                    ly_ed = ed.replace(year=ed.year - 1)
+                    ar = await http.get(
+                        "https://archive-api.open-meteo.com/v1/archive",
+                        params={
+                            "latitude": lat,
+                            "longitude": lng,
+                            "start_date": ly_sd.isoformat(),
+                            "end_date": ly_ed.isoformat(),
+                            "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum",
+                            "timezone": "auto",
+                        },
+                    )
+                    if ar.status_code == 200:
+                        historical = ar.json()
+            except Exception as e:
+                logging.warning(f"historical weather err: {e}")
+
+    # map conditions
+    current = forecast.get("current", {})
+    cw_code = current.get("weather_code")
+    condition = WEATHER_CODE_MAP.get(cw_code, "clear")
+
+    return {
+        "condition": condition,
+        "current": current,
+        "daily": forecast.get("daily"),
+        "hourly": forecast.get("hourly"),
+        "historical": historical,
+    }
+
+
+# ============ AI (GPT-5.2 via emergentintegrations) ============
+async def get_llm_chat(session_id: str, system_message: str):
+    from emergentintegrations.llm.chat import LlmChat
+    if not EMERGENT_LLM_KEY:
+        raise HTTPException(status_code=500, detail="LLM key not configured")
+    return LlmChat(
+        api_key=EMERGENT_LLM_KEY,
+        session_id=session_id,
+        system_message=system_message,
+    ).with_model("openai", "gpt-5.2")
+
+
+class DescribeRequest(BaseModel):
+    name: str
+    location: Optional[str] = None
+    type: Optional[str] = "attraction"
+
+
+@api_router.post("/ai/describe")
+async def ai_describe(body: DescribeRequest, user: User = Depends(get_current_user)):
+    from emergentintegrations.llm.chat import UserMessage
+    chat = await get_llm_chat(
+        f"desc_{uuid.uuid4().hex[:8]}",
+        "You are a concise, inspiring travel writer. You write 2-3 sentence descriptions of attractions, restaurants, or hotels. No emojis, no hype words.",
+    )
+    prompt = f"Describe '{body.name}'" + (f" in {body.location}" if body.location else "") + f". Type: {body.type}. Keep it to 2-3 sentences."
+    msg = UserMessage(text=prompt)
+    text = await chat.send_message(msg)
+    return {"description": text.strip()}
+
+
+class RatingRequest(BaseModel):
+    name: str
+    location: Optional[str] = None
+    type: str = "restaurant"
+
+
+@api_router.post("/ai/rating")
+async def ai_rating(body: RatingRequest, user: User = Depends(get_current_user)):
+    """AI-estimated rating (since no Google Places). Returns star rating 3.5-5.0 with review summary."""
+    from emergentintegrations.llm.chat import UserMessage
+    chat = await get_llm_chat(
+        f"rate_{uuid.uuid4().hex[:8]}",
+        "You estimate ratings for restaurants and bars. Return ONLY valid JSON of the form: {\"rating\": 4.3, \"reviews_summary\": \"...\"}. Be realistic; 3.5-4.8 range. No markdown, no extra text.",
+    )
+    prompt = f"Estimate rating for '{body.name}'" + (f" in {body.location}" if body.location else "") + f" ({body.type}). Output JSON only."
+    msg = UserMessage(text=prompt)
+    text = await chat.send_message(msg)
+    import json, re
+    try:
+        m = re.search(r"\{.*\}", text, re.S)
+        data = json.loads(m.group(0)) if m else {}
+    except Exception:
+        data = {"rating": 4.2, "reviews_summary": "Generally well-reviewed."}
+    return data
+
+
+class NextStopRequest(BaseModel):
+    trip_id: str
+    day: Optional[int] = None
+
+
+@api_router.post("/ai/next-stop")
+async def ai_next_stop(body: NextStopRequest, user: User = Depends(get_current_user)):
+    from emergentintegrations.llm.chat import UserMessage
+    trip = await db.trips.find_one({"id": body.trip_id, "user_id": user.user_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    q = {"trip_id": body.trip_id}
+    if body.day is not None:
+        q["day"] = body.day
+    stops = await db.stops.find(q, {"_id": 0}).sort([("day", 1), ("order", 1)]).to_list(1000)
+    stops_list = ", ".join([s["name"] for s in stops]) or "none"
+    vibe = trip.get("vibe", "adventure")
+    dest = trip.get("destination", "")
+
+    system = (
+        "You are a travel concierge AI. Based on the destination, current itinerary, and the traveller's VIBE, "
+        "suggest 3 'next stops' the user should add. VIBE options: adventure (outdoor, active), relax (spa, parks, slow food), "
+        "budget (free/cheap, local), luxury (premium, high-end). "
+        "Return ONLY a JSON object: {\"suggestions\": [{\"name\": \"...\", \"type\": \"attraction|restaurant|bar|hotel\", \"reason\": \"one sentence\"}, ...]}. "
+        "No markdown. No extra text."
+    )
+    chat = await get_llm_chat(f"nextstop_{body.trip_id}", system)
+    prompt = f"Destination: {dest}. Vibe: {vibe}. Current stops: {stops_list}. Suggest 3 next stops."
+    text = await chat.send_message(UserMessage(text=prompt))
+    import json, re
+    try:
+        m = re.search(r"\{.*\}", text, re.S)
+        data = json.loads(m.group(0)) if m else {"suggestions": []}
+    except Exception:
+        data = {"suggestions": []}
+    return data
+
+
+# ============ OCR (upload document + extract) ============
+@api_router.post("/trips/{trip_id}/documents/upload")
+async def upload_document(
+    trip_id: str,
+    file: UploadFile = File(...),
+    stop_id: Optional[str] = Form(None),
+    user: User = Depends(get_current_user),
+):
+    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    content = await file.read()
+    content_type = file.content_type or "application/octet-stream"
+    b64 = base64.b64encode(content).decode()
+
+    ocr_data = None
+    doc_type = None
+
+    # OCR via GPT-5.2 vision (images) or PDF text extraction
+    try:
+        if content_type.startswith("image/"):
+            from emergentintegrations.llm.chat import UserMessage, ImageContent
+            system = (
+                "You are a travel document parser. Extract structured JSON from the image. "
+                "For flight tickets: {\"doc_type\": \"flight\", \"airline\": \"...\", \"flight_number\": \"...\", "
+                "\"from\": \"IATA or city\", \"to\": \"IATA or city\", \"departure_datetime\": \"YYYY-MM-DD HH:MM\", "
+                "\"arrival_datetime\": \"YYYY-MM-DD HH:MM\", \"passenger\": \"...\"}. "
+                "For hotel bookings: {\"doc_type\": \"hotel\", \"hotel_name\": \"...\", \"check_in\": \"YYYY-MM-DD\", "
+                "\"check_out\": \"YYYY-MM-DD\", \"address\": \"...\", \"guest\": \"...\"}. "
+                "For anything else: {\"doc_type\": \"other\", \"summary\": \"...\"}. "
+                "Return ONLY the JSON, no markdown."
+            )
+            chat = await get_llm_chat(f"ocr_{uuid.uuid4().hex[:8]}", system)
+            img = ImageContent(image_base64=b64)
+            msg = UserMessage(text="Extract travel data from this document.", file_contents=[img])
+            text = await chat.send_message(msg)
+            import json, re
+            m = re.search(r"\{.*\}", text, re.S)
+            if m:
+                ocr_data = json.loads(m.group(0))
+                doc_type = ocr_data.get("doc_type")
+        elif content_type == "application/pdf":
+            # extract text from pdf
+            from pypdf import PdfReader
+            reader = PdfReader(io.BytesIO(content))
+            text_all = "\n".join((p.extract_text() or "") for p in reader.pages)[:6000]
+            from emergentintegrations.llm.chat import UserMessage
+            system = (
+                "You are a travel document parser. Given raw text from a PDF, return ONLY JSON. "
+                "Flight: {\"doc_type\":\"flight\",\"airline\":...,\"flight_number\":...,\"from\":...,\"to\":...,\"departure_datetime\":...,\"arrival_datetime\":...,\"passenger\":...} "
+                "Hotel: {\"doc_type\":\"hotel\",\"hotel_name\":...,\"check_in\":...,\"check_out\":...,\"address\":...,\"guest\":...} "
+                "Other: {\"doc_type\":\"other\",\"summary\":...}. No markdown."
+            )
+            chat = await get_llm_chat(f"ocrpdf_{uuid.uuid4().hex[:8]}", system)
+            resp = await chat.send_message(UserMessage(text=f"Extract travel data from this text:\n\n{text_all}"))
+            import json, re
+            m = re.search(r"\{.*\}", resp, re.S)
+            if m:
+                ocr_data = json.loads(m.group(0))
+                doc_type = ocr_data.get("doc_type")
+    except Exception as e:
+        logging.warning(f"OCR failed: {e}")
+        ocr_data = {"doc_type": "other", "summary": "OCR failed; document stored."}
+        doc_type = "other"
+
+    doc = Document(
+        trip_id=trip_id,
+        stop_id=stop_id,
+        filename=file.filename or "document",
+        content_type=content_type,
+        data_base64=b64,
+        ocr_data=ocr_data,
+        doc_type=doc_type,
+    )
+    d = doc.model_dump()
+    d["uploaded_at"] = d["uploaded_at"].isoformat()
+    await db.documents.insert_one(d)
+    return {"id": doc.id, "ocr_data": ocr_data, "doc_type": doc_type, "filename": doc.filename}
+
+
+@api_router.get("/trips/{trip_id}/documents")
+async def list_documents(trip_id: str, user: User = Depends(get_current_user)):
+    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    # exclude heavy base64 from list
+    docs = await db.documents.find({"trip_id": trip_id}, {"_id": 0, "data_base64": 0}).sort("uploaded_at", -1).to_list(500)
+    return docs
+
+
+@api_router.get("/documents/{doc_id}/raw")
+async def download_document(doc_id: str, user: User = Depends(get_current_user)):
+    doc = await db.documents.find_one({"id": doc_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Not found")
+    trip = await db.trips.find_one({"id": doc["trip_id"], "user_id": user.user_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    raw = base64.b64decode(doc["data_base64"])
+    return StreamingResponse(io.BytesIO(raw), media_type=doc["content_type"], headers={
+        "Content-Disposition": f'inline; filename="{doc["filename"]}"'
+    })
+
+
+@api_router.delete("/documents/{doc_id}")
+async def delete_document(doc_id: str, user: User = Depends(get_current_user)):
+    doc = await db.documents.find_one({"id": doc_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Not found")
+    trip = await db.trips.find_one({"id": doc["trip_id"], "user_id": user.user_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    await db.documents.delete_one({"id": doc_id})
+    return {"ok": True}
+
+
+class ApplyOcrRequest(BaseModel):
+    doc_id: str
+    day: int = 1
+
+
+@api_router.post("/trips/{trip_id}/documents/apply")
+async def apply_ocr_to_itinerary(trip_id: str, body: ApplyOcrRequest, user: User = Depends(get_current_user)):
+    """Create stops from OCR data (flight or hotel)."""
+    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    doc = await db.documents.find_one({"id": body.doc_id, "trip_id": trip_id}, {"_id": 0})
+    if not doc or not doc.get("ocr_data"):
+        raise HTTPException(status_code=400, detail="No OCR data")
+    data = doc["ocr_data"]
+    created = []
+    if data.get("doc_type") == "flight":
+        # create a departure stop
+        dep_time = None
+        if data.get("departure_datetime"):
+            try:
+                dep_time = data["departure_datetime"].split(" ")[1][:5]
+            except Exception:
+                dep_time = None
+        stop = Stop(
+            trip_id=trip_id,
+            day=body.day,
+            order=0,
+            time=dep_time,
+            name=f"Flight {data.get('flight_number','')} {data.get('from','')} → {data.get('to','')}".strip(),
+            type="transport",
+            notes=f"{data.get('airline','')} · Passenger: {data.get('passenger','')}",
+            duration_min=120,
+        )
+        d = stop.model_dump()
+        d["created_at"] = d["created_at"].isoformat()
+        await db.stops.insert_one(d)
+        await db.documents.update_one({"id": doc["id"]}, {"$set": {"stop_id": stop.id}})
+        created.append(stop.id)
+    elif data.get("doc_type") == "hotel":
+        stop = Stop(
+            trip_id=trip_id,
+            day=body.day,
+            order=0,
+            time="15:00",
+            name=f"Hotel: {data.get('hotel_name','')}",
+            type="hotel",
+            address=data.get("address"),
+            notes=f"Check-in {data.get('check_in','')} → Check-out {data.get('check_out','')}. Guest: {data.get('guest','')}",
+            duration_min=60,
+        )
+        d = stop.model_dump()
+        d["created_at"] = d["created_at"].isoformat()
+        await db.stops.insert_one(d)
+        await db.documents.update_one({"id": doc["id"]}, {"$set": {"stop_id": stop.id}})
+        created.append(stop.id)
+    return {"created_stops": created}
+
+
+# ============ PDF EXPORT ============
+@api_router.get("/trips/{trip_id}/export")
+async def export_trip_pdf(trip_id: str, user: User = Depends(get_current_user)):
+    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    stops = await db.stops.find({"trip_id": trip_id}, {"_id": 0}).sort([("day", 1), ("order", 1)]).to_list(1000)
+
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.lib.units import cm
+    from reportlab.lib import colors
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, topMargin=2 * cm, bottomMargin=2 * cm)
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle("t", parent=styles["Title"], fontSize=24, textColor=colors.HexColor("#1A1A1A"))
+    h2 = ParagraphStyle("h2", parent=styles["Heading2"], textColor=colors.HexColor("#D87A5B"))
+    body = styles["BodyText"]
+
+    elements = []
+    elements.append(Paragraph(trip["title"], title_style))
+    elements.append(Paragraph(f"Destination: {trip['destination']}", body))
+    elements.append(Paragraph(f"Dates: {trip.get('start_date','?')} → {trip.get('end_date','?')}", body))
+    elements.append(Paragraph(f"Vibe: {trip.get('vibe','')}", body))
+    elements.append(Spacer(1, 0.6 * cm))
+
+    by_day = {}
+    for s in stops:
+        by_day.setdefault(s["day"], []).append(s)
+    for day in sorted(by_day.keys()):
+        elements.append(Paragraph(f"Day {day}", h2))
+        rows = [["Time", "Name", "Type", "Notes"]]
+        for s in by_day[day]:
+            rows.append([s.get("time") or "-", s.get("name") or "", s.get("type") or "", (s.get("notes") or "")[:60]])
+        t = Table(rows, colWidths=[2 * cm, 6 * cm, 3 * cm, 6 * cm])
+        t.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#F0EFEA")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.HexColor("#1A1A1A")),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#E5E4DF")),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+        ]))
+        elements.append(t)
+        elements.append(Spacer(1, 0.4 * cm))
+
+    doc.build(elements)
+    buf.seek(0)
+    return StreamingResponse(buf, media_type="application/pdf", headers={
+        "Content-Disposition": f'attachment; filename="{trip["title"].replace(" ","_")}.pdf"'
+    })
+
+
+# ============ HEALTH ============
 @api_router.get("/")
 async def root():
-    return {"message": "Hello World"}
+    return {"message": "Smart Travel Planner API", "ok": True}
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.model_dump()
-    status_obj = StatusCheck(**status_dict)
-    
-    # Convert to dict and serialize datetime to ISO string for MongoDB
-    doc = status_obj.model_dump()
-    doc['timestamp'] = doc['timestamp'].isoformat()
-    
-    _ = await db.status_checks.insert_one(doc)
-    return status_obj
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    # Exclude MongoDB's _id field from the query results
-    status_checks = await db.status_checks.find({}, {"_id": 0}).to_list(1000)
-    
-    # Convert ISO string timestamps back to datetime objects
-    for check in status_checks:
-        if isinstance(check['timestamp'], str):
-            check['timestamp'] = datetime.fromisoformat(check['timestamp'])
-    
-    return status_checks
-
-# Include the router in the main app
+# ============ REGISTER ============
 app.include_router(api_router)
 
 app.add_middleware(
@@ -77,12 +970,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
+
 
 @app.on_event("shutdown")
 async def shutdown_db_client():
