@@ -1,0 +1,153 @@
+{
+  "project_name": "Smart Travel Planner",
+  "theme_mode": "hybrid",
+  "archetype": "1_and_5_hybrid",
+  "archetype_description": "A sophisticated blend of Organic & Earthy (warm, calm, natural tones) with Jewel & Luxury (editorial, premium, high-contrast dark modes). It feels like a high-end travel magazine (Cereal, Monocle) crossed with a premium native iOS app.",
+  "colors": {
+    "forbidden": ["#9D4CDD", "#7351B7", "purple", "violet"],
+    "light_mode": {
+      "background": "#F9F8F6",
+      "surface": "#FFFFFF",
+      "surface_secondary": "#F0EFEA",
+      "text_primary": "#1A1A1A",
+      "text_secondary": "#5E5D58",
+      "border": "#E5E4DF"
+    },
+    "dark_mode": {
+      "background": "#0F1115",
+      "surface": "#181A20",
+      "surface_secondary": "#22252D",
+      "text_primary": "#F2F2F2",
+      "text_secondary": "#A3A5A9",
+      "border": "#2A2D35"
+    },
+    "brand_accents": {
+      "terracotta": "#D87A5B",
+      "ocean_blue": "#2B5B84",
+      "sand": "#E2D3B8",
+      "sage_green": "#6E8371"
+    },
+    "weather_module_gradients": {
+      "sunny": "bg-gradient-to-b from-[#4A90E2] to-[#50E3C2]",
+      "cloudy": "bg-gradient-to-b from-[#606C88] to-[#3F4C6B]",
+      "rainy": "bg-gradient-to-b from-[#283E51] to-[#0A2342]",
+      "sunset": "bg-gradient-to-b from-[#FF512F] to-[#DD2476]"
+    }
+  },
+  "typography": {
+    "strategy": "Unexpected Editorial Pairing - high-end magazine feel mixed with sterile tech utility.",
+    "fonts": {
+      "headings": {
+        "family": "Fraunces, 'Playfair Display', serif",
+        "description": "Used for Hero text, Trip Titles, and major sections."
+      },
+      "body": {
+        "family": "Geist, 'General Sans', sans-serif",
+        "description": "Used for data, tables, maps, and technical UI elements."
+      },
+      "mono": {
+        "family": "'JetBrains Mono', monospace",
+        "description": "Used for times, flight numbers, OCR document data."
+      }
+    },
+    "scale": {
+      "h1": "text-5xl sm:text-6xl tracking-tight leading-none",
+      "h2": "text-3xl sm:text-4xl tracking-tight",
+      "h3": "text-2xl",
+      "body": "text-base leading-relaxed",
+      "labels": "text-xs tracking-[0.2em] uppercase font-medium"
+    }
+  },
+  "glassmorphism_spec": {
+    "weather_card": {
+      "light": "bg-white/20 backdrop-blur-2xl border border-white/40 shadow-[0_8px_32px_rgba(0,0,0,0.05)]",
+      "dark": "bg-black/40 backdrop-blur-2xl border border-white/10 shadow-[0_8px_32px_rgba(0,0,0,0.4)]"
+    },
+    "sticky_nav": "bg-background/80 backdrop-blur-xl border-b border-border/50",
+    "map_overlay": "bg-background/90 backdrop-blur-md shadow-lg"
+  },
+  "spacing_and_layout": {
+    "philosophy": "Generous Spacing, Mobile-First iOS feel, Optical Alignment over strict geometry.",
+    "grid_system": "Bento Grid Protocol - Wide gaps (gap-6 to gap-8) for dashboard cards. Strict density for time tables.",
+    "containers": "rounded-3xl for major cards, rounded-xl for internal elements. Generous p-6 to p-8 padding."
+  },
+  "components_strategy": {
+    "buttons": "Pill-shaped (rounded-full) for primary actions. Subtle scaling on hover (scale-105). High contrast text.",
+    "cards": "Remove default shadcn borders where possible. Use subtle layered shadows or flat minimal backgrounds.",
+    "tables": "Day view itinerary tables should be minimalist. No vertical borders. Generous row padding. Drag handle on the left.",
+    "map_pins": "Clusterized Leaflet/OSM pins. Use custom SVG markers adopting the brand accent colors."
+  },
+  "motion": {
+    "page_transitions": "Smooth fade-in. Staggered entrance for dashboard cards (framer-motion, staggerChildren: 0.1).",
+    "drag_drop": "Elevate item during drag (shadow-2xl, scale-102), smooth snap to grid.",
+    "recap_map_toggle": "Morphing transitions when switching between Map Recap and List view."
+  },
+  "layouts": {
+    "Login_Landing": "Split screen or full-bleed editorial image with high-end typography overlay. Centered glassmorphism login card.",
+    "Dashboard": "Grid layout (grid-cols-1 md:grid-cols-2 lg:grid-cols-3) of past and upcoming trips. Large cover images with dark gradient overlays.",
+    "Trip_Home": "Massive Hero image (max-h-[50vh]). Underneath, sticky tabs: Itinerary, Map, Weather, Documents.",
+    "Day_View": "Vertical timeline layout. Sortable stop table with 'Apple-style' swipe-to-delete or drag-to-reorder.",
+    "Map_Recap": "Full-bleed map layout. Floating glassmorphic panel overlay for route list and multi-modal times.",
+    "Stop_Detail_Drawer": "Bottom sheet (iOS style) or right-side drawer. Large image, AI description, and actionable buttons.",
+    "Weather_Card": "Tall 'Apple Weather' inspired card. Dynamic background gradient based on condition. Large temperature typography.",
+    "Document_Archive": "Masonry grid or clean table for OCR extracted flights/hotels. 'Upload' dropzone with dashed border.",
+    "Vibe_Selector": "4 large touch-friendly bento boxes (Adventure, Relax, Low Budget, Luxury) with rich background imagery.",
+    "Settings": "iOS-style grouped list with toggle switches."
+  },
+  "media_urls": {
+    "hero_landing": [
+      {
+        "url": "https://images.unsplash.com/photo-1753898464732-85e0f3df8a53?crop=entropy&cs=srgb&fm=jpg&q=85",
+        "description": "Modern hotel landscape, premium feel",
+        "category": "hero"
+      },
+      {
+        "url": "https://images.pexels.com/photos/1645881/pexels-photo-1645881.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+        "description": "Breathtaking aerial ocean coastline",
+        "category": "hero"
+      }
+    ],
+    "empty_states": [
+      {
+        "url": "https://images.pexels.com/photos/18130083/pexels-photo-18130083.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+        "description": "Open suitcase, sunlight, perfect for empty trips",
+        "category": "empty_state"
+      }
+    ],
+    "vibe_cards": [
+      {
+        "url": "https://images.unsplash.com/photo-1692685820422-61b43dff3fca?crop=entropy&cs=srgb&fm=jpg&q=85",
+        "description": "Adventure / Mountains",
+        "category": "vibe_adventure"
+      },
+      {
+        "url": "https://images.unsplash.com/photo-1693812049402-aa914fe44074?crop=entropy&cs=srgb&fm=jpg&q=85",
+        "description": "Relax / Beach Sunset",
+        "category": "vibe_relax"
+      },
+      {
+        "url": "https://images.pexels.com/photos/7968957/pexels-photo-7968957.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+        "description": "Low Budget / Street Food",
+        "category": "vibe_budget"
+      },
+      {
+        "url": "https://images.pexels.com/photos/14150566/pexels-photo-14150566.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+        "description": "Luxury / Resort",
+        "category": "vibe_luxury"
+      }
+    ]
+  },
+  "testing_rules": {
+    "data_testid_requirement": "All interactive and key informational elements MUST include a data-testid attribute.",
+    "convention": "kebab-case, role-based. Example: data-testid='add-trip-button', data-testid='trip-list-item'"
+  },
+  "instructions_to_main_agent": [
+    "Use pure HTML/Tailwind for marketing/hero sections; use heavily customized Shadcn for forms, modals, tables, and tabs.",
+    "Do NOT use Inter or Roboto. Use Fraunces (or Playfair Display) for headings and Geist for body.",
+    "For the Weather Module, implement the glassmorphism spec strictly and map the weather_module_gradients to the respective weather conditions.",
+    "Implement Drag-and-Drop for the Itinerary table using a reliable library like dnd-kit.",
+    "Ensure map components (Leaflet/OSM) are visually integrated and don't break the layout. Use z-index carefully.",
+    "Never use placeholder URLs (via.placeholder.com). Use ONLY the provided media_urls.",
+    "For all components, follow the data-testid testing rule strictly."
+  ]
+}
