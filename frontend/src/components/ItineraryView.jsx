@@ -14,6 +14,8 @@ const VIBES_BADGES = { adventure: "Adventure", relax: "Relax", budget: "Budget",
 export default function ItineraryView({ trip, stops, days, conflicts, reload }) {
   const [activeDay, setActiveDay] = useState(days[0] || 1);
   const [addingName, setAddingName] = useState("");
+  const [addingPlaceQ, setAddingPlaceQ] = useState("");
+  const [addingPlace, setAddingPlace] = useState(null); // picked place {name, lat, lng, display_name}
   const [addingTime, setAddingTime] = useState("");
   const [addingSuggestions, setAddingSuggestions] = useState([]);
   const [selected, setSelected] = useState(null);
@@ -29,7 +31,8 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
   const dayConflicts = useMemo(() => conflicts.filter(c => c.day === activeDay), [conflicts, activeDay]);
 
   const searchPlace = async (q) => {
-    setAddingName(q);
+    setAddingPlaceQ(q);
+    setAddingPlace(null);
     if (q.length < 3) { setAddingSuggestions([]); return; }
     try {
       const r = await api.get("/places/search", { params: { q: `${q} ${trip.destination}`, limit: 6 } });
@@ -37,19 +40,36 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
     } catch {}
   };
 
-  const addStop = async (place) => {
+  const pickPlace = (p) => {
+    setAddingPlace(p);
+    setAddingPlaceQ(p.name);
+    setAddingSuggestions([]);
+    if (!addingName) setAddingName(p.name);
+  };
+
+  const addStop = async () => {
+    if (!addingName.trim()) { toast.error("Enter a name"); return; }
+    let place = addingPlace;
+    // If user typed a place query but didn't pick suggestion, attempt geocode
+    if (!place && addingPlaceQ.trim().length >= 3) {
+      try {
+        const r = await api.get("/places/search", { params: { q: `${addingPlaceQ} ${trip.destination}`, limit: 1 } });
+        place = r.data.results?.[0] || null;
+      } catch {}
+    }
     try {
       await api.post(`/trips/${trip.id}/stops`, {
         trip_id: trip.id,
         day: activeDay,
         time: addingTime || null,
-        name: place?.name || addingName,
+        name: addingName.trim(),
         type: "attraction",
         lat: place?.lat || null,
         lng: place?.lng || null,
         address: place?.display_name || null,
       });
-      setAddingName(""); setAddingTime(""); setAddingSuggestions([]);
+      setAddingName(""); setAddingPlaceQ(""); setAddingPlace(null);
+      setAddingTime(""); setAddingSuggestions([]);
       toast.success("Stop added");
       reload();
     } catch { toast.error("Failed to add stop"); }
@@ -88,7 +108,25 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
   };
 
   const addAiSuggestion = async (s) => {
-    await addStop({ name: s.name, display_name: null });
+    setAddingName(s.name);
+    setAddingPlaceQ(s.name);
+    // try to geocode directly
+    try {
+      const r = await api.get("/places/search", { params: { q: `${s.name} ${trip.destination}`, limit: 1 } });
+      const place = r.data.results?.[0];
+      await api.post(`/trips/${trip.id}/stops`, {
+        trip_id: trip.id,
+        day: activeDay,
+        name: s.name,
+        type: s.type || "attraction",
+        lat: place?.lat || null,
+        lng: place?.lng || null,
+        address: place?.display_name || null,
+        notes: s.reason || null,
+      });
+      toast.success("Added");
+      reload();
+    } catch { toast.error("Add failed"); }
   };
 
   return (
@@ -170,26 +208,42 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
         {/* Add stop */}
         <div className="rounded-3xl border border-dashed border-border bg-card/50 p-4 sm:p-5" data-testid="add-stop-panel">
           <p className="label-caps mb-3">Add a stop to Day {activeDay}</p>
-          <div className="flex flex-col sm:flex-row gap-3 relative">
+          <div className="grid sm:grid-cols-[120px_1fr_1fr_auto] gap-3 items-start">
             <Input
               type="time"
               value={addingTime}
               onChange={e => setAddingTime(e.target.value)}
-              className="sm:w-32 h-11 rounded-xl"
+              className="h-11 rounded-xl"
               data-testid="add-stop-time"
             />
-            <div className="flex-1 relative">
+            <Input
+              placeholder="Name (e.g. Lunch with Maria)"
+              value={addingName}
+              onChange={e => setAddingName(e.target.value)}
+              className="h-11 rounded-xl"
+              data-testid="add-stop-name"
+            />
+            <div className="relative">
               <Input
-                placeholder="Search place (e.g. Trevi Fountain)"
-                value={addingName}
+                placeholder="Precise place (Maps location)"
+                value={addingPlaceQ}
                 onChange={e => searchPlace(e.target.value)}
-                className="h-11 rounded-xl"
-                data-testid="add-stop-search"
+                className={`h-11 rounded-xl ${addingPlace ? "border-[var(--sage)]" : ""}`}
+                data-testid="add-stop-place"
               />
+              {addingPlace && (
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-[var(--sage)] font-mono">✓ pinned</span>
+              )}
               {addingSuggestions.length > 0 && (
                 <div className="absolute z-20 left-0 right-0 mt-1 rounded-xl border border-border bg-popover shadow-lg max-h-64 overflow-y-auto">
                   {addingSuggestions.map((p, i) => (
-                    <button key={i} onClick={() => addStop(p)} className="block w-full text-left px-4 py-2 text-sm hover:bg-secondary" data-testid={`add-stop-sugg-${i}`}>
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={() => pickPlace(p)}
+                      className="block w-full text-left px-4 py-2 text-sm hover:bg-secondary"
+                      data-testid={`add-stop-sugg-${i}`}
+                    >
                       <div className="font-medium">{p.name}</div>
                       <div className="text-xs text-muted-foreground line-clamp-1">{p.display_name}</div>
                     </button>
@@ -197,10 +251,13 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
                 </div>
               )}
             </div>
-            <Button onClick={() => addStop(null)} disabled={!addingName} className="h-11 rounded-xl bg-foreground text-background" data-testid="add-stop-btn">
+            <Button onClick={addStop} disabled={!addingName.trim()} className="h-11 rounded-xl bg-foreground text-background" data-testid="add-stop-btn">
               <Plus size={14} className="mr-1" /> Add
             </Button>
           </div>
+          <p className="text-xs text-muted-foreground mt-2">
+            <span className="font-medium">Name</span> is what you'll see in the itinerary. <span className="font-medium">Place</span> is the precise Google Maps location (optional, but enables routing &amp; map pins).
+          </p>
         </div>
 
         {/* AI suggestions */}

@@ -25,15 +25,21 @@ export default function WeatherCard({ trip }) {
   useEffect(() => { load(); }, [trip.id]);
 
   const load = async () => {
-    if (!trip.destination_lat || !trip.destination_lng) {
-      setLoading(false);
-      return;
+    let lat = trip.destination_lat;
+    let lng = trip.destination_lng;
+    // Fallback: geocode destination if missing coords
+    if ((!lat || !lng) && trip.destination) {
+      try {
+        const r = await api.get("/places/search", { params: { q: trip.destination, limit: 1 } });
+        const p = r.data.results?.[0];
+        if (p) { lat = p.lat; lng = p.lng; }
+      } catch {}
     }
+    if (!lat || !lng) { setLoading(false); return; }
     try {
       const r = await api.get("/weather", {
         params: {
-          lat: trip.destination_lat,
-          lng: trip.destination_lng,
+          lat, lng,
           start_date: trip.start_date,
           end_date: trip.end_date,
         },

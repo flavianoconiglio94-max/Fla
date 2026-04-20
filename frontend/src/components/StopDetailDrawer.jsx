@@ -14,8 +14,29 @@ const TYPES = ["attraction", "restaurant", "bar", "hotel", "transport", "other"]
 export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
   const [form, setForm] = useState({ ...stop });
   const [loadingAi, setLoadingAi] = useState(false);
+  const [placeQ, setPlaceQ] = useState(stop.address || "");
+  const [placeSugg, setPlaceSugg] = useState([]);
 
-  useEffect(() => { setForm({ ...stop }); }, [stop]);
+  useEffect(() => {
+    setForm({ ...stop });
+    setPlaceQ(stop.address || "");
+    setPlaceSugg([]);
+  }, [stop]);
+
+  const searchPlace = async (q) => {
+    setPlaceQ(q);
+    if (q.length < 3) { setPlaceSugg([]); return; }
+    try {
+      const r = await api.get("/places/search", { params: { q: `${q} ${trip.destination}`, limit: 6 } });
+      setPlaceSugg(r.data.results || []);
+    } catch {}
+  };
+
+  const pickPlace = (p) => {
+    setForm(f => ({ ...f, lat: p.lat, lng: p.lng, address: p.display_name }));
+    setPlaceQ(p.display_name);
+    setPlaceSugg([]);
+  };
 
   const save = async () => {
     try {
@@ -26,6 +47,9 @@ export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
         duration_min: form.duration_min || 60,
         notes: form.notes || null,
         description: form.description || null,
+        lat: form.lat,
+        lng: form.lng,
+        address: form.address || null,
       };
       await api.patch(`/stops/${stop.id}`, payload);
       toast.success("Saved");
@@ -121,6 +145,35 @@ export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
           <div>
             <Label className="label-caps">Name</Label>
             <Input value={form.name || ""} onChange={e => setForm({ ...form, name: e.target.value })} className="mt-2" data-testid="stop-name-input" />
+          </div>
+          <div className="relative">
+            <Label className="label-caps">Precise place (Maps)</Label>
+            <Input
+              value={placeQ}
+              onChange={e => searchPlace(e.target.value)}
+              placeholder="Search location…"
+              className={`mt-2 ${form.lat ? "border-[var(--sage)]" : ""}`}
+              data-testid="stop-place-input"
+            />
+            {form.lat && (
+              <span className="absolute right-3 top-9 text-xs text-[var(--sage)] font-mono">✓ pinned</span>
+            )}
+            {placeSugg.length > 0 && (
+              <div className="absolute z-20 left-0 right-0 mt-1 rounded-xl border border-border bg-popover shadow-lg max-h-56 overflow-y-auto">
+                {placeSugg.map((p, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => pickPlace(p)}
+                    className="block w-full text-left px-4 py-2 text-sm hover:bg-secondary"
+                    data-testid={`stop-place-sugg-${i}`}
+                  >
+                    <div className="font-medium">{p.name}</div>
+                    <div className="text-xs text-muted-foreground line-clamp-1">{p.display_name}</div>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>

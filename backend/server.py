@@ -261,7 +261,22 @@ async def list_trips(user: User = Depends(get_current_user)):
 
 @api_router.post("/trips", response_model=Trip)
 async def create_trip(body: TripCreate, user: User = Depends(get_current_user)):
-    trip = Trip(user_id=user.user_id, **body.model_dump())
+    data = body.model_dump()
+    # Auto-geocode if user didn't pick a suggestion
+    if data.get("destination") and (data.get("destination_lat") is None or data.get("destination_lng") is None):
+        try:
+            async with httpx.AsyncClient(timeout=10, headers={"User-Agent": "SmartTravelPlanner/1.0"}) as http:
+                r = await http.get(
+                    "https://nominatim.openstreetmap.org/search",
+                    params={"q": data["destination"], "format": "json", "limit": 1},
+                )
+                if r.status_code == 200 and r.json():
+                    geo = r.json()[0]
+                    data["destination_lat"] = float(geo["lat"])
+                    data["destination_lng"] = float(geo["lon"])
+        except Exception as e:
+            logging.warning(f"geocode trip err: {e}")
+    trip = Trip(user_id=user.user_id, **data)
     doc = trip.model_dump()
     doc["created_at"] = doc["created_at"].isoformat()
     await db.trips.insert_one(doc)
@@ -569,63 +584,139 @@ WEATHER_CODE_MAP = {
 }
 
 
+# Map WMO codes to wttr.in weather codes (different system) → unified condition
+WTTR_CODE_MAP = {
+    "113": "clear", "116": "partly_cloudy", "119": "overcast", "122": "overcast",
+    "143": "fog", "248": "fog", "260": "fog",
+    "176": "drizzle", "263": "drizzle", "266": "drizzle", "281": "drizzle", "284": "drizzle",
+    "293": "rain", "296": "rain", "299": "rain", "302": "rain", "305": "rain", "308": "rain", "311": "rain",
+    "314": "rain", "317": "rain", "320": "rain", "353": "rain", "356": "rain", "359": "rain",
+    "179": "snow", "182": "snow", "185": "snow", "227": "snow", "230": "snow",
+    "323": "snow", "326": "snow", "329": "snow", "332": "snow", "335": "snow", "338": "snow",
+    "350": "snow", "362": "snow", "365": "snow", "368": "snow", "371": "snow",
+    "374": "snow", "377": "snow", "386": "thunder", "389": "thunder", "392": "thunder", "395": "thunder",
+    "200": "thunder",
+}
+
+
+def _wttr_to_unified(j):
+    """Convert wttr.in j1 format to our unified shape (mimics open-meteo)."""
+    cc = (j.get("current_condition") or [{}])[0]
+    weather_days = j.get("weather", [])
+    # current
+    code_str = cc.get("weatherCode", "113")
+    condition = WTTR_CODE_MAP.get(code_str, "clear")
+    current = {
+        "temperature_2m": float(cc.get("temp_C", 0)),
+        "apparent_temperature": float(cc.get("FeelsLikeC", cc.get("temp_C", 0))),
+        "weather_code": int(code_str) if code_str.isdigit() else 0,
+        "wind_speed_10m": float(cc.get("windspeedKmph", 0)),
+        "relative_humidity_2m": int(cc.get("humidity", 0)),
+    }
+    # daily (3 days from wttr)
+    daily = {
+        "time": [], "weather_code": [], "temperature_2m_max": [], "temperature_2m_min": [],
+        "precipitation_probability_max": [], "sunrise": [], "sunset": [],
+    }
+    for d in weather_days:
+        daily["time"].append(d.get("date"))
+        # pick midday hourly to get a representative weather code
+        mid = next((h for h in d.get("hourly", []) if h.get("time") == "1200"), (d.get("hourly") or [{}])[0])
+        wc = mid.get("weatherCode", "113")
+        daily["weather_code"].append(int(wc) if wc.isdigit() else 0)
+        daily["temperature_2m_max"].append(float(d.get("maxtempC", 0)))
+        daily["temperature_2m_min"].append(float(d.get("mintempC", 0)))
+        daily["precipitation_probability_max"].append(int(mid.get("chanceofrain", 0)))
+        astro = (d.get("astronomy") or [{}])[0]
+        daily["sunrise"].append(f"{d.get('date')}T{_to_24h(astro.get('sunrise',''))}")
+        daily["sunset"].append(f"{d.get('date')}T{_to_24h(astro.get('sunset',''))}")
+    # hourly (combined from all days, 3-hour intervals from wttr)
+    hourly = {"time": [], "temperature_2m": [], "weather_code": []}
+    for d in weather_days:
+        for h in d.get("hourly", []):
+            t = h.get("time", "0").zfill(4)
+            hh = t[:-2] if len(t) > 2 else "00"
+            hourly["time"].append(f"{d.get('date')}T{hh.zfill(2)}:00")
+            hourly["temperature_2m"].append(float(h.get("tempC", 0)))
+            wc = h.get("weatherCode", "113")
+            hourly["weather_code"].append(int(wc) if wc.isdigit() else 0)
+    return {"condition": condition, "current": current, "daily": daily, "hourly": hourly}
+
+
+def _to_24h(t12: str) -> str:
+    """Convert '06:34 AM' to '06:34'."""
+    try:
+        from datetime import datetime as _dt
+        return _dt.strptime(t12.strip(), "%I:%M %p").strftime("%H:%M")
+    except Exception:
+        return "06:00"
+
+
 @api_router.get("/weather")
 async def get_weather(lat: float, lng: float, start_date: Optional[str] = None, end_date: Optional[str] = None):
-    """Return weather stylized for Apple Weather. Historical archive if dates are in past, else forecast."""
-    today = date.today()
-    async with httpx.AsyncClient(timeout=15) as http:
-        # Always get current/forecast (next 10 days)
-        fr = await http.get(
-            "https://api.open-meteo.com/v1/forecast",
-            params={
-                "latitude": lat,
-                "longitude": lng,
-                "current": "temperature_2m,weather_code,wind_speed_10m,relative_humidity_2m,apparent_temperature",
-                "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset",
-                "hourly": "temperature_2m,weather_code",
-                "timezone": "auto",
-                "forecast_days": 10,
-            },
-        )
-        forecast = fr.json() if fr.status_code == 200 else {}
+    """Return weather in unified shape. Strategy: try Open-Meteo first; fallback to wttr.in.
+    Historical (last-year same dates) from Open-Meteo archive (separate quota)."""
+    result = {"condition": "clear", "current": {}, "daily": None, "hourly": None, "historical": None, "source": None}
 
-        historical = None
+    async with httpx.AsyncClient(timeout=15, headers={"User-Agent": "SmartTravelPlanner/1.0"}) as http:
+        # Try Open-Meteo
+        try:
+            fr = await http.get(
+                "https://api.open-meteo.com/v1/forecast",
+                params={
+                    "latitude": lat, "longitude": lng,
+                    "current": "temperature_2m,weather_code,wind_speed_10m,relative_humidity_2m,apparent_temperature",
+                    "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset",
+                    "hourly": "temperature_2m,weather_code",
+                    "timezone": "auto", "forecast_days": 10,
+                },
+            )
+            j = fr.json() if fr.status_code == 200 else {}
+            if fr.status_code == 200 and j.get("current"):
+                current = j["current"]
+                result.update({
+                    "condition": WEATHER_CODE_MAP.get(current.get("weather_code"), "clear"),
+                    "current": current,
+                    "daily": j.get("daily"),
+                    "hourly": j.get("hourly"),
+                    "source": "open-meteo",
+                })
+        except Exception as e:
+            logging.warning(f"open-meteo err: {e}")
+
+        # Fallback: wttr.in
+        if not result["current"]:
+            try:
+                wr = await http.get(f"https://wttr.in/{lat},{lng}", params={"format": "j1"})
+                if wr.status_code == 200:
+                    unified = _wttr_to_unified(wr.json())
+                    result.update(unified)
+                    result["source"] = "wttr.in"
+            except Exception as e:
+                logging.warning(f"wttr err: {e}")
+
+        # Historical (separate archive quota)
         if start_date and end_date:
             try:
                 sd = date.fromisoformat(start_date)
                 ed = date.fromisoformat(end_date)
-                if sd < today:
-                    # use archive for last year same dates as historical estimate
-                    ly_sd = sd.replace(year=sd.year - 1)
-                    ly_ed = ed.replace(year=ed.year - 1)
-                    ar = await http.get(
-                        "https://archive-api.open-meteo.com/v1/archive",
-                        params={
-                            "latitude": lat,
-                            "longitude": lng,
-                            "start_date": ly_sd.isoformat(),
-                            "end_date": ly_ed.isoformat(),
-                            "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum",
-                            "timezone": "auto",
-                        },
-                    )
-                    if ar.status_code == 200:
-                        historical = ar.json()
+                ly_sd = sd.replace(year=sd.year - 1)
+                ly_ed = ed.replace(year=ed.year - 1)
+                ar = await http.get(
+                    "https://archive-api.open-meteo.com/v1/archive",
+                    params={
+                        "latitude": lat, "longitude": lng,
+                        "start_date": ly_sd.isoformat(), "end_date": ly_ed.isoformat(),
+                        "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum",
+                        "timezone": "auto",
+                    },
+                )
+                if ar.status_code == 200:
+                    result["historical"] = ar.json()
             except Exception as e:
                 logging.warning(f"historical weather err: {e}")
 
-    # map conditions
-    current = forecast.get("current", {})
-    cw_code = current.get("weather_code")
-    condition = WEATHER_CODE_MAP.get(cw_code, "clear")
-
-    return {
-        "condition": condition,
-        "current": current,
-        "daily": forecast.get("daily"),
-        "hourly": forecast.get("hourly"),
-        "historical": historical,
-    }
+    return result
 
 
 # ============ AI (GPT-5.2 via emergentintegrations) ============
@@ -676,7 +767,8 @@ async def ai_rating(body: RatingRequest, user: User = Depends(get_current_user))
     prompt = f"Estimate rating for '{body.name}'" + (f" in {body.location}" if body.location else "") + f" ({body.type}). Output JSON only."
     msg = UserMessage(text=prompt)
     text = await chat.send_message(msg)
-    import json, re
+    import json
+    import re
     try:
         m = re.search(r"\{.*\}", text, re.S)
         data = json.loads(m.group(0)) if m else {}
@@ -714,7 +806,8 @@ async def ai_next_stop(body: NextStopRequest, user: User = Depends(get_current_u
     chat = await get_llm_chat(f"nextstop_{body.trip_id}", system)
     prompt = f"Destination: {dest}. Vibe: {vibe}. Current stops: {stops_list}. Suggest 3 next stops."
     text = await chat.send_message(UserMessage(text=prompt))
-    import json, re
+    import json
+    import re
     try:
         m = re.search(r"\{.*\}", text, re.S)
         data = json.loads(m.group(0)) if m else {"suggestions": []}
@@ -759,7 +852,8 @@ async def upload_document(
             img = ImageContent(image_base64=b64)
             msg = UserMessage(text="Extract travel data from this document.", file_contents=[img])
             text = await chat.send_message(msg)
-            import json, re
+            import json
+            import re
             m = re.search(r"\{.*\}", text, re.S)
             if m:
                 ocr_data = json.loads(m.group(0))
@@ -778,7 +872,8 @@ async def upload_document(
             )
             chat = await get_llm_chat(f"ocrpdf_{uuid.uuid4().hex[:8]}", system)
             resp = await chat.send_message(UserMessage(text=f"Extract travel data from this text:\n\n{text_all}"))
-            import json, re
+            import json
+            import re
             m = re.search(r"\{.*\}", resp, re.S)
             if m:
                 ocr_data = json.loads(m.group(0))

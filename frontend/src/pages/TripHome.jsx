@@ -89,7 +89,7 @@ export default function TripHome() {
       </div>
 
       {/* Tabs */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 -mt-6 pb-20" data-testid="trip-home">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 -mt-6 pb-20 relative z-20" data-testid="trip-home">
         <Tabs defaultValue="itinerary" className="w-full">
           <div className="flex items-center justify-between flex-wrap gap-3">
             <TabsList className="glass-nav rounded-full p-1 h-12" data-testid="trip-tabs">
