@@ -10,13 +10,13 @@ const ICONS = {
 };
 
 const LABEL = {
-  clear: "Clear sky", mainly_clear: "Mostly clear",
-  partly_cloudy: "Partly cloudy", overcast: "Overcast",
-  fog: "Foggy", drizzle: "Drizzle", rain: "Rainy",
-  snow: "Snowy", thunder: "Thunderstorms",
+  clear: "Sereno", mainly_clear: "Per lo più sereno",
+  partly_cloudy: "Parzialmente nuvoloso", overcast: "Coperto",
+  fog: "Nebbia", drizzle: "Pioviggine", rain: "Pioggia",
+  snow: "Neve", thunder: "Temporali",
 };
 
-const DAYNAMES = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+const DAYNAMES = ["Dom","Lun","Mar","Mer","Gio","Ven","Sab"];
 
 export default function WeatherCard({ trip }) {
   const [data, setData] = useState(null);
@@ -56,8 +56,8 @@ export default function WeatherCard({ trip }) {
   if (!data) {
     return (
       <div className="rounded-3xl border border-border bg-card p-8 text-center" data-testid="weather-empty">
-        <p className="label-caps mb-2">Weather unavailable</p>
-        <p className="text-muted-foreground">Add geocoded destination to see the forecast.</p>
+        <p className="label-caps mb-2">Meteo non disponibile</p>
+        <p className="text-muted-foreground">Aggiungi una destinazione geolocalizzata per vedere le previsioni.</p>
       </div>
     );
   }
@@ -88,15 +88,15 @@ export default function WeatherCard({ trip }) {
                 {Math.round(current.temperature_2m ?? 0)}°
               </div>
               <p className="mt-2 text-lg opacity-90">{LABEL[condition] || condition}</p>
-              <p className="text-sm opacity-80">Feels like {Math.round(current.apparent_temperature ?? current.temperature_2m ?? 0)}°</p>
+              <p className="text-sm opacity-80">Percepiti {Math.round(current.apparent_temperature ?? current.temperature_2m ?? 0)}°</p>
             </div>
             <Icon size={72} className="opacity-90" />
           </div>
 
           <div className="mt-6 grid grid-cols-3 gap-3">
-            <Stat icon={<Wind size={14} />} label="Wind" value={`${Math.round(current.wind_speed_10m ?? 0)} km/h`} />
-            <Stat icon={<Droplets size={14} />} label="Humidity" value={`${current.relative_humidity_2m ?? 0}%`} />
-            <Stat icon={<Sunrise size={14} />} label="Sunrise" value={daily.sunrise?.[0]?.split("T")[1] || "—"} />
+            <Stat icon={<Wind size={14} />} label="Vento" value={`${Math.round(current.wind_speed_10m ?? 0)} km/h`} />
+            <Stat icon={<Droplets size={14} />} label="Umidità" value={`${current.relative_humidity_2m ?? 0}%`} />
+            <Stat icon={<Sunrise size={14} />} label="Alba" value={daily.sunrise?.[0]?.split("T")[1] || "—"} />
           </div>
         </div>
       </div>
@@ -104,7 +104,7 @@ export default function WeatherCard({ trip }) {
       {/* Hourly */}
       {hourlySlice.length > 0 && (
         <div className="rounded-3xl border border-border bg-card p-5" data-testid="weather-hourly">
-          <p className="label-caps mb-4">Next 24 hours</p>
+          <p className="label-caps mb-4">Prossime 24 ore</p>
           <div className="flex gap-4 overflow-x-auto hscroll pb-1">
             {hourlySlice.map((h, i) => {
               const cond = mapCode(h.code);
@@ -124,7 +124,7 @@ export default function WeatherCard({ trip }) {
       {/* 10 day forecast */}
       {(daily.time || []).length > 0 && (
         <div className="rounded-3xl border border-border bg-card p-5" data-testid="weather-daily">
-          <p className="label-caps mb-4">{daily.time.length}-day forecast</p>
+          <p className="label-caps mb-4">Previsione {daily.time.length} giorni</p>
           <div className="space-y-1">
             {daily.time.map((d, i) => {
               const cond = mapCode(daily.weather_code?.[i]);
@@ -132,10 +132,10 @@ export default function WeatherCard({ trip }) {
               const dn = new Date(d);
               return (
                 <div key={d} className="flex items-center gap-4 py-2 border-b border-border last:border-0">
-                  <div className="w-12 text-sm font-medium">{i === 0 ? "Today" : DAYNAMES[dn.getDay()]}</div>
+                  <div className="w-12 text-sm font-medium">{i === 0 ? "Oggi" : DAYNAMES[dn.getDay()]}</div>
                   <DIcon size={18} className="text-muted-foreground" />
                   <div className="flex-1 text-xs text-muted-foreground">
-                    {daily.precipitation_probability_max?.[i] ?? 0}% rain
+                    {daily.precipitation_probability_max?.[i] ?? 0}% pioggia
                   </div>
                   <div className="font-mono text-sm">
                     <span className="text-muted-foreground">{Math.round(daily.temperature_2m_min?.[i] ?? 0)}°</span>
@@ -152,8 +152,8 @@ export default function WeatherCard({ trip }) {
       {/* Historical prediction for trip dates */}
       {historical && historical.time?.length > 0 && (
         <div className="rounded-3xl border border-border bg-gradient-to-br from-[var(--sand)]/30 to-transparent p-5" data-testid="weather-historical">
-          <p className="label-caps mb-3">Historical estimate for your trip dates · last year</p>
-          <p className="text-sm text-muted-foreground mb-4">Based on the same date range last year — good proxy for typical conditions.</p>
+          <p className="label-caps mb-3">Stima storica per le date del tuo viaggio · anno scorso</p>
+          <p className="text-sm text-muted-foreground mb-4">Basata sullo stesso intervallo dell'anno scorso — un buon indicatore delle condizioni tipiche.</p>
           <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-3">
             {historical.time.slice(0, 12).map((d, i) => {
               const cond = mapCode(historical.weather_code?.[i]);

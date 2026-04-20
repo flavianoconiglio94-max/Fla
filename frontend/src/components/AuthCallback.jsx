@@ -35,7 +35,7 @@ export default function AuthCallback() {
     <div className="min-h-screen flex items-center justify-center bg-background">
       <div className="text-center">
         <div className="w-10 h-10 mx-auto rounded-full border-2 border-primary border-t-transparent animate-spin" />
-        <p className="mt-4 label-caps">Signing you in…</p>
+        <p className="mt-4 label-caps">Accesso in corso…</p>
       </div>
     </div>
   );

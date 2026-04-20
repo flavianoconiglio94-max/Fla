@@ -31,7 +31,7 @@ export default function TripHome() {
       // conflicts (non-blocking)
       api.get(`/trips/${id}/conflicts`).then(r => setConflicts(r.data.conflicts || [])).catch(() => {});
     } catch {
-      toast.error("Trip not found");
+      toast.error("Viaggio non trovato");
       nav("/dashboard");
     } finally {
       setLoading(false);
@@ -49,7 +49,7 @@ export default function TripHome() {
       a.download = `${trip.title}.pdf`;
       a.click();
       URL.revokeObjectURL(url);
-    } catch { toast.error("Export failed"); }
+    } catch { toast.error("Export fallito"); }
   };
 
   if (loading || !trip) {
@@ -74,7 +74,7 @@ export default function TripHome() {
         <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-black/10" />
         <div className="relative z-10 h-full max-w-7xl mx-auto px-4 sm:px-6 flex flex-col justify-between py-6 text-white">
           <button onClick={() => nav("/dashboard")} className="self-start flex items-center gap-2 text-white/90 hover:text-white label-caps" data-testid="trip-back-btn">
-            <ArrowLeft size={14} /> All trips
+            <ArrowLeft size={14} /> Tutti i viaggi
           </button>
           <div>
             <span className="label-caps text-white/70">{trip.vibe} · {trip.preferred_transport}</span>
@@ -82,7 +82,7 @@ export default function TripHome() {
             <div className="mt-2 flex flex-wrap gap-4 text-white/85 text-sm">
               <span className="flex items-center gap-1"><MapPin size={14} /> {trip.destination}</span>
               {trip.start_date && <span className="flex items-center gap-1"><Calendar size={14} /> {trip.start_date} → {trip.end_date || "?"}</span>}
-              <span className="flex items-center gap-1"><Compass size={14} /> {stops.length} stops</span>
+              <span className="flex items-center gap-1"><Compass size={14} /> {stops.length} tappe</span>
             </div>
           </div>
         </div>
@@ -93,13 +93,13 @@ export default function TripHome() {
         <Tabs defaultValue="itinerary" className="w-full">
           <div className="flex items-center justify-between flex-wrap gap-3">
             <TabsList className="glass-nav rounded-full p-1 h-12" data-testid="trip-tabs">
-              <TabsTrigger value="itinerary" className="rounded-full px-5 h-10" data-testid="tab-itinerary">Itinerary</TabsTrigger>
-              <TabsTrigger value="map" className="rounded-full px-5 h-10" data-testid="tab-map">Map Recap</TabsTrigger>
-              <TabsTrigger value="weather" className="rounded-full px-5 h-10" data-testid="tab-weather">Weather</TabsTrigger>
-              <TabsTrigger value="documents" className="rounded-full px-5 h-10" data-testid="tab-documents">Documents</TabsTrigger>
+              <TabsTrigger value="itinerary" className="rounded-full px-5 h-10" data-testid="tab-itinerary">Itinerario</TabsTrigger>
+              <TabsTrigger value="map" className="rounded-full px-5 h-10" data-testid="tab-map">Mappa</TabsTrigger>
+              <TabsTrigger value="weather" className="rounded-full px-5 h-10" data-testid="tab-weather">Meteo</TabsTrigger>
+              <TabsTrigger value="documents" className="rounded-full px-5 h-10" data-testid="tab-documents">Documenti</TabsTrigger>
             </TabsList>
             <Button variant="outline" onClick={exportPdf} className="rounded-full h-10" data-testid="trip-export-btn">
-              <Download size={14} className="mr-2" /> Export PDF
+              <Download size={14} className="mr-2" /> Esporta PDF
             </Button>
           </div>
 

@@ -29,19 +29,19 @@ export default function Dashboard() {
       const r = await api.get("/trips");
       setTrips(r.data);
     } catch (e) {
-      toast.error("Failed to load trips");
+      toast.error("Impossibile caricare i viaggi");
     } finally {
       setLoading(false);
     }
   };
 
   const onDelete = async (id) => {
-    if (!window.confirm("Delete this trip?")) return;
+    if (!window.confirm("Eliminare questo viaggio?")) return;
     try {
       await api.delete(`/trips/${id}`);
-      toast.success("Trip deleted");
+      toast.success("Viaggio eliminato");
       load();
-    } catch { toast.error("Could not delete"); }
+    } catch { toast.error("Impossibile eliminare"); }
   };
 
   return (
@@ -50,14 +50,14 @@ export default function Dashboard() {
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-10" data-testid="dashboard-page">
         <div className="flex items-end justify-between flex-wrap gap-4 mb-10">
           <div>
-            <p className="label-caps mb-2">Your Trips</p>
+            <p className="label-caps mb-2">I tuoi viaggi</p>
             <h1 className="font-display text-5xl sm:text-6xl tracking-tight leading-[1.02]">
-              Hello, {user?.name?.split(" ")[0] || "Traveller"}.
+              Ciao, {user?.name?.split(" ")[0] || "Viaggiatore"}.
             </h1>
-            <p className="text-muted-foreground mt-2 max-w-xl">Your curated journeys. Drag, plan, and optimise every day of the route.</p>
+            <p className="text-muted-foreground mt-2 max-w-xl">I tuoi viaggi curati. Trascina, pianifica e ottimizza ogni giorno del percorso.</p>
           </div>
           <Button onClick={() => nav("/trip/new")} className="rounded-full bg-[var(--terracotta)] hover:bg-[#C46B4D] text-white h-11 px-6" data-testid="dashboard-new-trip-btn">
-            <Plus size={16} className="mr-2" /> New Trip
+            <Plus size={16} className="mr-2" /> Nuovo viaggio
           </Button>
         </div>
 
@@ -72,11 +72,11 @@ export default function Dashboard() {
             <img src={EMPTY} alt="" className="w-full h-[360px] object-cover" />
             <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
             <div className="absolute bottom-0 p-8 text-white max-w-xl">
-              <p className="label-caps text-white/70">Blank canvas</p>
-              <h2 className="font-display text-4xl mt-2 mb-3">Start your first adventure.</h2>
-              <p className="mb-5 text-white/80">Give your trip a vibe. We'll suggest attractions, calculate times, and lay out the perfect day.</p>
+              <p className="label-caps text-white/70">Tela bianca</p>
+              <h2 className="font-display text-4xl mt-2 mb-3">Inizia la tua prima avventura.</h2>
+              <p className="mb-5 text-white/80">Dai al viaggio un vibe. Suggeriremo attrazioni, calcoleremo tempi e creeremo il giorno perfetto.</p>
               <Button onClick={() => nav("/trip/new")} className="rounded-full bg-white text-black hover:bg-white/90" data-testid="empty-new-trip-btn">
-                <Sparkles size={16} className="mr-2" /> Create a trip
+                <Sparkles size={16} className="mr-2" /> Crea un viaggio
               </Button>
             </div>
           </div>

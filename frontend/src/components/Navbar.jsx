@@ -24,7 +24,7 @@ export default function Navbar() {
             className="rounded-full bg-[var(--terracotta)] hover:bg-[#C46B4D] text-white"
             data-testid="nav-new-trip-btn"
           >
-            <Plus size={16} className="mr-1" /> New trip
+            <Plus size={16} className="mr-1" /> Nuovo viaggio
           </Button>
           {user && (
             <DropdownMenu>
@@ -45,7 +45,7 @@ export default function Navbar() {
                 </div>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={async () => { await logout(); nav("/login"); }} data-testid="nav-logout-btn">
-                  <LogOut size={14} className="mr-2" /> Logout
+                  <LogOut size={14} className="mr-2" /> Esci
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>

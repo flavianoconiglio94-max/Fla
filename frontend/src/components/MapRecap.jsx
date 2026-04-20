@@ -40,7 +40,7 @@ export default function MapRecap({ trip, stops }) {
             <Marker key={s.id} position={[s.lat, s.lng]} icon={makeIcon(i + 1)}>
               <Popup>
                 <div className="font-medium">{s.name}</div>
-                <div className="text-xs text-muted-foreground">Day {s.day} · {s.time || "--:--"}</div>
+                <div className="text-xs text-muted-foreground">Giorno {s.day} · {s.time || "--:--"}</div>
                 <div className="text-xs">{s.type}</div>
               </Popup>
             </Marker>
@@ -54,8 +54,8 @@ export default function MapRecap({ trip, stops }) {
         {geo.length === 0 && (
           <div className="absolute inset-0 flex items-center justify-center bg-background/70 backdrop-blur pointer-events-none">
             <div className="text-center p-8">
-              <p className="label-caps mb-2">No geo stops</p>
-              <p className="text-muted-foreground">Add stops with a place search to see them on the map.</p>
+              <p className="label-caps mb-2">Nessuna tappa geolocalizzata</p>
+              <p className="text-muted-foreground">Aggiungi tappe con posizione per vederle sulla mappa.</p>
             </div>
           </div>
         )}
@@ -63,7 +63,7 @@ export default function MapRecap({ trip, stops }) {
 
       {/* Side list */}
       <aside className="space-y-3" data-testid="map-side-list">
-        <p className="label-caps">Route · {geo.length} pins</p>
+        <p className="label-caps">Percorso · {geo.length} pin</p>
         <div className="space-y-2 max-h-[520px] overflow-y-auto pr-1">
           {geo.map((s, i) => {
             const url = `https://www.google.com/maps/search/?api=1&query=${s.lat},${s.lng}`;
@@ -73,7 +73,7 @@ export default function MapRecap({ trip, stops }) {
                   {i + 1}
                 </div>
                 <div className="flex-1 min-w-0">
-                  <div className="text-xs text-muted-foreground">Day {s.day} · {s.time || "—"}</div>
+                  <div className="text-xs text-muted-foreground">Giorno {s.day} · {s.time || "—"}</div>
                   <div className="font-display text-base truncate">{s.name}</div>
                 </div>
                 <a href={url} target="_blank" rel="noreferrer" className="text-muted-foreground hover:text-[var(--ocean)]" data-testid={`map-gmaps-${s.id}`}>

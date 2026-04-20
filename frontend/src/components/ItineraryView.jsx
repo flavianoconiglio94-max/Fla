@@ -9,7 +9,7 @@ import { toast } from "sonner";
 import { AlertTriangle, ExternalLink, GripVertical, Plus, Sparkles, Trash2, Wand2, MapPin, Clock, Star } from "lucide-react";
 import StopDetailDrawer from "@/components/StopDetailDrawer";
 
-const VIBES_BADGES = { adventure: "Adventure", relax: "Relax", budget: "Budget", luxury: "Luxury" };
+const VIBES_BADGES = { adventure: "Avventura", relax: "Relax", budget: "Low Budget", luxury: "Lusso" };
 
 export default function ItineraryView({ trip, stops, days, conflicts, reload }) {
   const [activeDay, setActiveDay] = useState(days[0] || 1);
@@ -35,7 +35,9 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
     setAddingPlace(null);
     if (q.length < 3) { setAddingSuggestions([]); return; }
     try {
-      const r = await api.get("/places/search", { params: { q: `${q} ${trip.destination}`, limit: 6 } });
+      const params = { q, limit: 8 };
+      if (trip.destination_lat) { params.lat = trip.destination_lat; params.lng = trip.destination_lng; }
+      const r = await api.get("/places/search", { params });
       setAddingSuggestions(r.data.results || []);
     } catch {}
   };
@@ -70,9 +72,9 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
       });
       setAddingName(""); setAddingPlaceQ(""); setAddingPlace(null);
       setAddingTime(""); setAddingSuggestions([]);
-      toast.success("Stop added");
+      toast.success("Tappa aggiunta");
       reload();
-    } catch { toast.error("Failed to add stop"); }
+    } catch { toast.error("Impossibile aggiungere"); }
   };
 
   const handleDragEnd = async (e) => {
@@ -87,15 +89,15 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
         items: newOrder.map((s, idx) => ({ stop_id: s.id, day: activeDay, order: idx })),
       });
       reload();
-    } catch { toast.error("Reorder failed"); }
+    } catch { toast.error("Riordinamento fallito"); }
   };
 
   const optimize = async () => {
     try {
       await api.post(`/trips/${trip.id}/stops/optimize`, null, { params: { day: activeDay } });
-      toast.success("Route optimized");
+      toast.success("Percorso ottimizzato");
       reload();
-    } catch { toast.error("Optimize failed"); }
+    } catch { toast.error("Ottimizzazione fallita"); }
   };
 
   const askAi = async () => {
@@ -103,7 +105,7 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
     try {
       const r = await api.post("/ai/next-stop", { trip_id: trip.id, day: activeDay });
       setAiSuggestions(r.data.suggestions || []);
-    } catch { toast.error("AI suggestion failed"); }
+    } catch { toast.error("Suggerimento AI fallito"); }
     finally { setLoadingAi(false); }
   };
 
@@ -112,7 +114,9 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
     setAddingPlaceQ(s.name);
     // try to geocode directly
     try {
-      const r = await api.get("/places/search", { params: { q: `${s.name} ${trip.destination}`, limit: 1 } });
+      const params = { q: s.name, limit: 1 };
+      if (trip.destination_lat) { params.lat = trip.destination_lat; params.lng = trip.destination_lng; }
+      const r = await api.get("/places/search", { params });
       const place = r.data.results?.[0];
       await api.post(`/trips/${trip.id}/stops`, {
         trip_id: trip.id,
@@ -124,16 +128,16 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
         address: place?.display_name || null,
         notes: s.reason || null,
       });
-      toast.success("Added");
+      toast.success("Aggiunto");
       reload();
-    } catch { toast.error("Add failed"); }
+    } catch { toast.error("Impossibile aggiungere"); }
   };
 
   return (
     <div className="grid lg:grid-cols-[220px_1fr] gap-8" data-testid="itinerary-view">
       {/* Days sidebar */}
       <aside className="space-y-2">
-        <p className="label-caps mb-3">Days</p>
+        <p className="label-caps mb-3">Giorni</p>
         {days.map(d => (
           <button
             key={d}
@@ -141,8 +145,8 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
             className={`w-full text-left px-4 py-3 rounded-2xl transition flex items-center justify-between ${activeDay === d ? "bg-foreground text-background" : "bg-card border border-border hover:border-[var(--terracotta)]/50"}`}
             data-testid={`day-tab-${d}`}
           >
-            <span className="font-display text-xl">Day {d}</span>
-            <span className={`text-xs ${activeDay === d ? "text-background/70" : "text-muted-foreground"}`}>{stops.filter(s => s.day === d).length} stops</span>
+            <span className="font-display text-xl">Giorno {d}</span>
+            <span className={`text-xs ${activeDay === d ? "text-background/70" : "text-muted-foreground"}`}>{stops.filter(s => s.day === d).length} tappe</span>
           </button>
         ))}
       </aside>
@@ -151,15 +155,15 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
       <div className="space-y-6 min-w-0">
         <div className="flex items-center justify-between flex-wrap gap-3">
           <div>
-            <p className="label-caps">Day {activeDay}</p>
-            <h2 className="font-display text-3xl tracking-tight">Your route</h2>
+            <p className="label-caps">Giorno {activeDay}</p>
+            <h2 className="font-display text-3xl tracking-tight">Il tuo percorso</h2>
           </div>
           <div className="flex gap-2">
             <Button variant="outline" onClick={optimize} className="rounded-full" data-testid="optimize-route-btn">
-              <Wand2 size={14} className="mr-2" /> Optimize
+              <Wand2 size={14} className="mr-2" /> Ottimizza
             </Button>
             <Button onClick={askAi} className="rounded-full bg-[var(--ocean)] hover:bg-[#24486B] text-white" disabled={loadingAi} data-testid="ai-next-stop-btn">
-              <Sparkles size={14} className="mr-2" /> {loadingAi ? "Thinking..." : "AI suggests"}
+              <Sparkles size={14} className="mr-2" /> {loadingAi ? "Sto pensando..." : "AI suggerisce"}
             </Button>
           </div>
         </div>
@@ -168,12 +172,12 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
           <div className="rounded-2xl border border-amber-400/40 bg-amber-50 dark:bg-amber-950/30 p-4" data-testid="conflicts-panel">
             <div className="flex items-center gap-2 font-medium">
               <AlertTriangle size={16} className="text-amber-600" />
-              {dayConflicts.length} timing conflict{dayConflicts.length > 1 ? "s" : ""} on this day
+              {dayConflicts.length} conflitto orario{dayConflicts.length > 1 ? "" : ""} in questo giorno
             </div>
             <ul className="mt-2 text-sm text-muted-foreground space-y-1">
               {dayConflicts.map((c, i) => (
                 <li key={i}>
-                  Travel takes <span className="font-mono">{c.travel_min}m</span> but gap is <span className="font-mono">{c.gap_min}m</span> — need <span className="font-mono">{c.overshoot_min}m</span> more.
+                  Il viaggio richiede <span className="font-mono">{c.travel_min}m</span> ma l'intervallo è <span className="font-mono">{c.gap_min}m</span> — servono <span className="font-mono">{c.overshoot_min}m</span> in più.
                 </li>
               ))}
             </ul>
@@ -184,8 +188,8 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
         <div className="rounded-3xl border border-border bg-card p-2 sm:p-4">
           {dayStops.length === 0 ? (
             <div className="py-12 text-center text-muted-foreground">
-              <p>No stops yet for Day {activeDay}.</p>
-              <p className="text-sm mt-1">Use the search below or click "AI suggests" to get started.</p>
+              <p>Nessuna tappa ancora per il Giorno {activeDay}.</p>
+              <p className="text-sm mt-1">Usa la ricerca qui sotto o clicca "AI suggerisce" per iniziare.</p>
             </div>
           ) : (
             <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
@@ -207,7 +211,7 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
 
         {/* Add stop */}
         <div className="rounded-3xl border border-dashed border-border bg-card/50 p-4 sm:p-5" data-testid="add-stop-panel">
-          <p className="label-caps mb-3">Add a stop to Day {activeDay}</p>
+          <p className="label-caps mb-3">Aggiungi una tappa al Giorno {activeDay}</p>
           <div className="grid sm:grid-cols-[120px_1fr_1fr_auto] gap-3 items-start">
             <Input
               type="time"
@@ -217,7 +221,7 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
               data-testid="add-stop-time"
             />
             <Input
-              placeholder="Name (e.g. Lunch with Maria)"
+              placeholder="Nome (es. Pranzo con Maria)"
               value={addingName}
               onChange={e => setAddingName(e.target.value)}
               className="h-11 rounded-xl"
@@ -225,14 +229,14 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
             />
             <div className="relative">
               <Input
-                placeholder="Precise place (Maps location)"
+                placeholder="Posizione esatta (ristoranti, hotel, attrazioni…)"
                 value={addingPlaceQ}
                 onChange={e => searchPlace(e.target.value)}
                 className={`h-11 rounded-xl ${addingPlace ? "border-[var(--sage)]" : ""}`}
                 data-testid="add-stop-place"
               />
               {addingPlace && (
-                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-[var(--sage)] font-mono">✓ pinned</span>
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-[var(--sage)] font-mono">✓ fissato</span>
               )}
               {addingSuggestions.length > 0 && (
                 <div className="absolute z-20 left-0 right-0 mt-1 rounded-xl border border-border bg-popover shadow-lg max-h-64 overflow-y-auto">
@@ -244,7 +248,10 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
                       className="block w-full text-left px-4 py-2 text-sm hover:bg-secondary"
                       data-testid={`add-stop-sugg-${i}`}
                     >
-                      <div className="font-medium">{p.name}</div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium truncate">{p.name}</span>
+                        {p.type && <span className="text-[10px] uppercase tracking-wider text-[var(--terracotta)] bg-[var(--terracotta)]/10 px-1.5 py-0.5 rounded">{p.type}</span>}
+                      </div>
                       <div className="text-xs text-muted-foreground line-clamp-1">{p.display_name}</div>
                     </button>
                   ))}
@@ -252,18 +259,18 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
               )}
             </div>
             <Button onClick={addStop} disabled={!addingName.trim()} className="h-11 rounded-xl bg-foreground text-background" data-testid="add-stop-btn">
-              <Plus size={14} className="mr-1" /> Add
+              <Plus size={14} className="mr-1" /> Aggiungi
             </Button>
           </div>
           <p className="text-xs text-muted-foreground mt-2">
-            <span className="font-medium">Name</span> is what you'll see in the itinerary. <span className="font-medium">Place</span> is the precise Google Maps location (optional, but enables routing &amp; map pins).
+            <span className="font-medium">Nome</span> è ciò che vedrai nell'itinerario. <span className="font-medium">Posizione</span> cerca ristoranti, hotel, attrazioni e indirizzi (abilita routing e pin mappa).
           </p>
         </div>
 
         {/* AI suggestions */}
         {aiSuggestions && aiSuggestions.length > 0 && (
           <div className="rounded-3xl border border-border bg-gradient-to-br from-[var(--sand)]/40 to-transparent p-5" data-testid="ai-suggestions-panel">
-            <p className="label-caps mb-3">AI suggestions · {VIBES_BADGES[trip.vibe]}</p>
+            <p className="label-caps mb-3">Suggerimenti AI · {VIBES_BADGES[trip.vibe]}</p>
             <div className="grid sm:grid-cols-3 gap-3">
               {aiSuggestions.map((s, i) => (
                 <div key={i} className="rounded-2xl bg-background border border-border p-4">
@@ -271,7 +278,7 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
                   <div className="font-display text-xl mt-1">{s.name}</div>
                   <p className="text-sm text-muted-foreground mt-1 line-clamp-3">{s.reason}</p>
                   <Button size="sm" onClick={() => addAiSuggestion(s)} className="mt-3 rounded-full bg-[var(--terracotta)] hover:bg-[#C46B4D] text-white" data-testid={`ai-sugg-add-${i}`}>
-                    <Plus size={12} className="mr-1" /> Add
+                    <Plus size={12} className="mr-1" /> Aggiungi
                   </Button>
                 </div>
               ))}
@@ -338,19 +345,19 @@ function SortableStop({ stop, index, next, transport, onOpen }) {
       </div>
       {next && (
         <div className="ml-12 pl-4 border-l-2 border-dashed border-border py-2 text-xs text-muted-foreground flex flex-wrap gap-3 items-center">
-          <span className="font-mono">↓ {pickLabel || "—"} by {transport}</span>
+          <span className="font-mono">↓ {pickLabel || "—"} in {transport === "walk" ? "piedi" : transport === "bike" ? "bici" : transport === "car" ? "auto" : transport === "moto" ? "moto" : transport}</span>
           {travel && (
             <div className="flex gap-2 flex-wrap">
               {["walk","bike","car","moto"].map(m => travel[m] && (
                 <span key={m} className="font-mono text-[10px] px-2 py-0.5 rounded-full bg-secondary">
-                  {m[0].toUpperCase()+m.slice(1)}: {Math.round(travel[m].duration_sec/60)}m
+                  {m === "walk" ? "Piedi" : m === "bike" ? "Bici" : m === "car" ? "Auto" : "Moto"}: {Math.round(travel[m].duration_sec/60)}m
                 </span>
               ))}
             </div>
           )}
           {gmapsUrl && (
             <a href={gmapsUrl} target="_blank" rel="noreferrer" className="ml-auto flex items-center gap-1 text-[var(--ocean)] hover:underline" data-testid={`stop-gmaps-${stop.id}`}>
-              Transit <ExternalLink size={10} />
+              Mezzi pubblici <ExternalLink size={10} />
             </a>
           )}
         </div>

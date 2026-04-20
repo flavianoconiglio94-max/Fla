@@ -528,9 +528,65 @@ async def detect_conflicts(trip_id: str, user: User = Depends(get_current_user))
     return {"conflicts": conflicts}
 
 
-# ============ PLACES (NOMINATIM) ============
+# ============ PLACES (Photon + Nominatim fallback) ============
+def _photon_to_unified(feat, country_filter=None):
+    props = feat.get("properties", {})
+    coords = feat.get("geometry", {}).get("coordinates", [None, None])
+    lon, lat = coords[0], coords[1]
+    if lat is None or lon is None:
+        return None
+    name = props.get("name") or props.get("street") or "Senza nome"
+    # Build display name (category · city · country)
+    parts = [name]
+    if props.get("street") and props.get("street") != name:
+        parts.append(props["street"])
+    if props.get("city"):
+        parts.append(props["city"])
+    elif props.get("county"):
+        parts.append(props["county"])
+    if props.get("country"):
+        parts.append(props["country"])
+    osm_value = props.get("osm_value") or ""
+    return {
+        "name": name,
+        "display_name": ", ".join(parts),
+        "lat": float(lat),
+        "lng": float(lon),
+        "type": osm_value or props.get("osm_key"),
+        "address": ", ".join(parts),
+        "category": props.get("osm_key"),  # amenity, shop, tourism, etc.
+    }
+
+
 @api_router.get("/places/search")
-async def search_places(q: str, limit: int = 8):
+async def search_places(q: str, limit: int = 10, lat: Optional[float] = None, lng: Optional[float] = None):
+    """Search POIs + addresses. Photon (POI-friendly) first, Nominatim fallback.
+    If lat/lng provided, results are sorted by proximity and distant results (>80km) filtered out."""
+    params = {"q": q, "limit": max(limit * 3, 15)}
+    if lat is not None and lng is not None:
+        params["lat"] = lat
+        params["lon"] = lng
+    try:
+        async with httpx.AsyncClient(timeout=10, headers={"User-Agent": "SmartTravelPlanner/1.0"}) as http:
+            r = await http.get("https://photon.komoot.io/api/", params=params)
+            if r.status_code == 200:
+                feats = r.json().get("features", [])
+                results = [x for x in (_photon_to_unified(f) for f in feats) if x]
+                if lat is not None and lng is not None and results:
+                    for x in results:
+                        x["_d"] = haversine_km(lat, lng, x["lat"], x["lng"])
+                    # Prefer within 80km; keep distant if nothing else
+                    near = [x for x in results if x["_d"] <= 80]
+                    results = near if near else results
+                    results.sort(key=lambda x: x["_d"])
+                    for x in results:
+                        x.pop("_d", None)
+                if results:
+                    return {"results": results[:limit]}
+    except Exception as e:
+        logging.warning(f"photon err: {e}")
+
+    # Fallback: Nominatim
     async with httpx.AsyncClient(timeout=10, headers={"User-Agent": "SmartTravelPlanner/1.0"}) as http:
         r = await http.get(
             "https://nominatim.openstreetmap.org/search",
@@ -548,6 +604,7 @@ async def search_places(q: str, limit: int = 8):
                 "lng": float(it["lon"]),
                 "type": it.get("type"),
                 "address": it.get("display_name"),
+                "category": it.get("class"),
             }
             for it in items
         ]

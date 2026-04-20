@@ -28,29 +28,29 @@ export default function DocumentArchive({ trip, stops, reload }) {
       const r = await api.post(`/trips/${trip.id}/documents/upload`, fd, {
         headers: { "Content-Type": "multipart/form-data" },
       });
-      toast.success(r.data.doc_type ? `OCR: ${r.data.doc_type}` : "Uploaded");
+      toast.success(r.data.doc_type ? `OCR: ${r.data.doc_type}` : "Caricato");
       load();
     } catch {
-      toast.error("Upload failed");
+      toast.error("Upload fallito");
     } finally { setUploading(false); }
   };
 
   const apply = async (doc) => {
     try {
       await api.post(`/trips/${trip.id}/documents/apply`, { doc_id: doc.id, day: 1 });
-      toast.success("Added to itinerary");
+      toast.success("Aggiunto all'itinerario");
       load();
       reload();
-    } catch { toast.error("Apply failed"); }
+    } catch { toast.error("Impossibile applicare"); }
   };
 
   const del = async (id) => {
-    if (!window.confirm("Delete document?")) return;
+    if (!window.confirm("Eliminare il documento?")) return;
     try {
       await api.delete(`/documents/${id}`);
-      toast.success("Deleted");
+      toast.success("Eliminato");
       load();
-    } catch { toast.error("Delete failed"); }
+    } catch { toast.error("Eliminazione fallita"); }
   };
 
   return (
@@ -75,12 +75,12 @@ export default function DocumentArchive({ trip, stops, reload }) {
           data-testid="doc-upload-input"
         />
         <Upload className="mx-auto mb-3 text-muted-foreground" size={28} />
-        <p className="font-display text-xl">Drop your tickets here</p>
+        <p className="font-display text-xl">Trascina qui i tuoi biglietti</p>
         <p className="text-sm text-muted-foreground mt-1">
-          PDF or image of a flight/hotel booking — we'll auto-extract and add to your itinerary.
+          PDF o immagine di un volo/hotel — estrarremo i dati e li aggiungeremo all'itinerario.
         </p>
         <Button className="rounded-full bg-[var(--terracotta)] hover:bg-[#C46B4D] text-white mt-4" disabled={uploading} data-testid="doc-upload-btn">
-          <Upload size={14} className="mr-2" /> {uploading ? "Analysing…" : "Choose file"}
+          <Upload size={14} className="mr-2" /> {uploading ? "Analisi…" : "Scegli file"}
         </Button>
       </div>
 
@@ -88,7 +88,7 @@ export default function DocumentArchive({ trip, stops, reload }) {
       {loading ? (
         <div className="h-40 rounded-3xl bg-muted animate-pulse" />
       ) : docs.length === 0 ? (
-        <p className="text-center text-muted-foreground py-8">No documents yet.</p>
+        <p className="text-center text-muted-foreground py-8">Nessun documento ancora.</p>
       ) : (
         <div className="grid md:grid-cols-2 gap-4">
           {docs.map((d) => {
@@ -133,12 +133,12 @@ export default function DocumentArchive({ trip, stops, reload }) {
                 <div className="mt-4 flex gap-2">
                   {(type === "flight" || type === "hotel") && !d.stop_id && (
                     <Button size="sm" onClick={() => apply(d)} className="rounded-full bg-foreground text-background" data-testid={`doc-apply-${d.id}`}>
-                      <Plus size={12} className="mr-1" /> Add to itinerary
+                      <Plus size={12} className="mr-1" /> Aggiungi all'itinerario
                     </Button>
                   )}
                   {d.stop_id && (
                     <span className="inline-flex items-center gap-1 text-xs text-[var(--sage)] font-medium">
-                      <CheckCircle2 size={14} /> Linked to itinerary
+                      <CheckCircle2 size={14} /> Collegato all'itinerario
                     </span>
                   )}
                   <a
@@ -148,7 +148,7 @@ export default function DocumentArchive({ trip, stops, reload }) {
                     className="ml-auto text-xs text-muted-foreground hover:text-foreground underline underline-offset-4"
                     data-testid={`doc-view-${d.id}`}
                   >
-                    View original
+                    Vedi originale
                   </a>
                 </div>
               </div>

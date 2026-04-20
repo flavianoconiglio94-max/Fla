@@ -10,6 +10,14 @@ import { toast } from "sonner";
 import { Clock, ExternalLink, Save, Sparkles, Star, Trash2 } from "lucide-react";
 
 const TYPES = ["attraction", "restaurant", "bar", "hotel", "transport", "other"];
+const TYPE_LABELS = {
+  attraction: "attrazione",
+  restaurant: "ristorante",
+  bar: "bar",
+  hotel: "hotel",
+  transport: "trasporto",
+  other: "altro",
+};
 
 export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
   const [form, setForm] = useState({ ...stop });
@@ -27,7 +35,9 @@ export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
     setPlaceQ(q);
     if (q.length < 3) { setPlaceSugg([]); return; }
     try {
-      const r = await api.get("/places/search", { params: { q: `${q} ${trip.destination}`, limit: 6 } });
+      const params = { q, limit: 8 };
+      if (trip.destination_lat) { params.lat = trip.destination_lat; params.lng = trip.destination_lng; }
+      const r = await api.get("/places/search", { params });
       setPlaceSugg(r.data.results || []);
     } catch {}
   };
@@ -52,20 +62,20 @@ export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
         address: form.address || null,
       };
       await api.patch(`/stops/${stop.id}`, payload);
-      toast.success("Saved");
+      toast.success("Salvato");
       reload();
       onClose();
-    } catch { toast.error("Save failed"); }
+    } catch { toast.error("Salvataggio fallito"); }
   };
 
   const del = async () => {
-    if (!window.confirm("Delete this stop?")) return;
+    if (!window.confirm("Eliminare questa tappa?")) return;
     try {
       await api.delete(`/stops/${stop.id}`);
-      toast.success("Deleted");
+      toast.success("Eliminato");
       reload();
       onClose();
-    } catch { toast.error("Delete failed"); }
+    } catch { toast.error("Eliminazione fallita"); }
   };
 
   const genDescription = async () => {
@@ -83,9 +93,9 @@ export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
       if (photo) update.photo_url = photo;
       await api.patch(`/stops/${stop.id}`, update);
       setForm(f => ({ ...f, ...update }));
-      toast.success("AI description added");
+      toast.success("Descrizione AI aggiunta");
       reload();
-    } catch { toast.error("AI failed"); }
+    } catch { toast.error("AI fallita"); }
     finally { setLoadingAi(false); }
   };
 
@@ -95,9 +105,9 @@ export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
       const r = await api.post("/ai/rating", { name: form.name, location: trip.destination, type: form.type });
       await api.patch(`/stops/${stop.id}`, { rating: r.data.rating, notes: (form.notes || "") + (form.notes ? "\n" : "") + (r.data.reviews_summary || "") });
       setForm(f => ({ ...f, rating: r.data.rating }));
-      toast.success(`${r.data.rating}★ added`);
+      toast.success(`${r.data.rating}★ aggiunto`);
       reload();
-    } catch { toast.error("AI failed"); }
+    } catch { toast.error("AI fallita"); }
     finally { setLoadingAi(false); }
   };
 
@@ -127,11 +137,11 @@ export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
 
         <div className="flex gap-2 my-3 flex-wrap">
           <Button size="sm" variant="outline" className="rounded-full" onClick={genDescription} disabled={loadingAi} data-testid="stop-ai-describe-btn">
-            <Sparkles size={12} className="mr-1" /> AI describe + photo
+            <Sparkles size={12} className="mr-1" /> Descrizione AI + foto
           </Button>
           {["restaurant", "bar"].includes(form.type) && (
             <Button size="sm" variant="outline" className="rounded-full" onClick={genRating} disabled={loadingAi} data-testid="stop-ai-rate-btn">
-              <Star size={12} className="mr-1" /> AI rating
+              <Star size={12} className="mr-1" /> Rating AI
             </Button>
           )}
           <a href={gmapsUrl} target="_blank" rel="noreferrer">
@@ -143,20 +153,20 @@ export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
 
         <div className="space-y-4 mt-5">
           <div>
-            <Label className="label-caps">Name</Label>
+            <Label className="label-caps">Nome</Label>
             <Input value={form.name || ""} onChange={e => setForm({ ...form, name: e.target.value })} className="mt-2" data-testid="stop-name-input" />
           </div>
           <div className="relative">
-            <Label className="label-caps">Precise place (Maps)</Label>
+            <Label className="label-caps">Posizione esatta (Maps)</Label>
             <Input
               value={placeQ}
               onChange={e => searchPlace(e.target.value)}
-              placeholder="Search location…"
+              placeholder="Cerca ristoranti, hotel, attrazioni…"
               className={`mt-2 ${form.lat ? "border-[var(--sage)]" : ""}`}
               data-testid="stop-place-input"
             />
             {form.lat && (
-              <span className="absolute right-3 top-9 text-xs text-[var(--sage)] font-mono">✓ pinned</span>
+              <span className="absolute right-3 top-9 text-xs text-[var(--sage)] font-mono">✓ fissato</span>
             )}
             {placeSugg.length > 0 && (
               <div className="absolute z-20 left-0 right-0 mt-1 rounded-xl border border-border bg-popover shadow-lg max-h-56 overflow-y-auto">
@@ -168,7 +178,10 @@ export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
                     className="block w-full text-left px-4 py-2 text-sm hover:bg-secondary"
                     data-testid={`stop-place-sugg-${i}`}
                   >
-                    <div className="font-medium">{p.name}</div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium truncate">{p.name}</span>
+                      {p.type && <span className="text-[10px] uppercase tracking-wider text-[var(--terracotta)] bg-[var(--terracotta)]/10 px-1.5 py-0.5 rounded">{p.type}</span>}
+                    </div>
                     <div className="text-xs text-muted-foreground line-clamp-1">{p.display_name}</div>
                   </button>
                 ))}
@@ -177,32 +190,32 @@ export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <Label className="label-caps">Time</Label>
+              <Label className="label-caps">Orario</Label>
               <Input type="time" value={form.time || ""} onChange={e => setForm({ ...form, time: e.target.value })} className="mt-2" data-testid="stop-time-input" />
             </div>
             <div>
-              <Label className="label-caps">Duration (min)</Label>
+              <Label className="label-caps">Durata (min)</Label>
               <Input type="number" value={form.duration_min || 60} onChange={e => setForm({ ...form, duration_min: parseInt(e.target.value) || 0 })} className="mt-2" data-testid="stop-duration-input" />
             </div>
           </div>
           <div>
-            <Label className="label-caps">Type</Label>
+            <Label className="label-caps">Tipo</Label>
             <Select value={form.type} onValueChange={v => setForm({ ...form, type: v })}>
               <SelectTrigger className="mt-2" data-testid="stop-type-select"><SelectValue /></SelectTrigger>
               <SelectContent>
-                {TYPES.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+                {TYPES.map(t => <SelectItem key={t} value={t}>{TYPE_LABELS[t] || t}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
           <div>
-            <Label className="label-caps">Notes</Label>
+            <Label className="label-caps">Note</Label>
             <Textarea value={form.notes || ""} onChange={e => setForm({ ...form, notes: e.target.value })} rows={4} className="mt-2" data-testid="stop-notes-input" />
           </div>
         </div>
 
         <div className="flex gap-2 mt-6">
           <Button onClick={save} className="rounded-full bg-foreground text-background flex-1" data-testid="stop-save-btn">
-            <Save size={14} className="mr-2" /> Save
+            <Save size={14} className="mr-2" /> Salva
           </Button>
           <Button onClick={del} variant="outline" className="rounded-full text-destructive border-destructive/30 hover:bg-destructive/10" data-testid="stop-delete-btn">
             <Trash2 size={14} />
