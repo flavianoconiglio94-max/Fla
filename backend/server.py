@@ -140,6 +140,8 @@ class Trip(BaseModel):
     notes: Optional[str] = None
     budget_target: Optional[float] = None
     base_currency: str = "EUR"
+    collaborator_user_ids: List[str] = Field(default_factory=list)
+    invite_tokens: List[dict] = Field(default_factory=list)  # [{token, email?, created_at, revoked?, used_by?}]
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
@@ -286,10 +288,26 @@ async def logout(request: Request, response: Response):
     return {"ok": True}
 
 
+# ============ ACCESS CONTROL HELPERS ============
+async def _get_accessible_trip(trip_id: str, user_id: str):
+    """Return trip if user is owner OR collaborator, else None."""
+    return await db.trips.find_one({
+        "id": trip_id,
+        "$or": [{"user_id": user_id}, {"collaborator_user_ids": user_id}],
+    }, {"_id": 0})
+
+
+async def _get_owned_trip(trip_id: str, user_id: str):
+    """Return trip ONLY if user is the owner."""
+    return await db.trips.find_one({"id": trip_id, "user_id": user_id}, {"_id": 0})
+
+
 # ============ TRIPS ROUTES ============
 @api_router.get("/trips", response_model=List[Trip])
 async def list_trips(user: User = Depends(get_current_user)):
-    docs = await db.trips.find({"user_id": user.user_id}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    docs = await db.trips.find({
+        "$or": [{"user_id": user.user_id}, {"collaborator_user_ids": user.user_id}],
+    }, {"_id": 0}).sort("created_at", -1).to_list(500)
     for d in docs:
         if isinstance(d.get("created_at"), str):
             d["created_at"] = datetime.fromisoformat(d["created_at"])
@@ -324,7 +342,7 @@ async def create_trip(body: TripCreate, user: User = Depends(get_current_user)):
 
 @api_router.get("/trips/{trip_id}", response_model=Trip)
 async def get_trip(trip_id: str, user: User = Depends(get_current_user)):
-    doc = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    doc = await _get_accessible_trip(trip_id, user.user_id)
     if not doc:
         raise HTTPException(status_code=404, detail="Trip not found")
     if isinstance(doc.get("created_at"), str):
@@ -353,10 +371,149 @@ async def delete_trip(trip_id: str, user: User = Depends(get_current_user)):
     return {"ok": True}
 
 
+# ============ TRIP COLLABORATION ============
+class InviteRequest(BaseModel):
+    email: Optional[str] = None  # if present, SendGrid email is attempted
+    base_url: Optional[str] = None  # frontend origin for link (e.g. https://app.com)
+
+
+def _send_invite_email(to_email: str, inviter_name: str, trip_title: str, link: str) -> bool:
+    """Best-effort send via SendGrid. Returns True on 2xx, False otherwise (does NOT raise)."""
+    api_key = os.environ.get("SENDGRID_API_KEY")
+    sender = os.environ.get("SENDER_EMAIL")
+    if not api_key or not sender:
+        return False
+    try:
+        from sendgrid import SendGridAPIClient
+        from sendgrid.helpers.mail import Mail
+        html = f"""
+        <div style="font-family: -apple-system, Segoe UI, sans-serif; max-width: 540px; margin: 0 auto; padding: 24px;">
+          <h1 style="font-family: Georgia, serif; color: #D87A5B; margin: 0 0 4px;">Voyager</h1>
+          <p style="color: #6B5D52; margin: 0 0 24px;">Smart Travel Planner</p>
+          <h2 style="color: #1A1A1A; margin: 0 0 12px;">Ti hanno invitato a pianificare "{trip_title}"</h2>
+          <p style="color: #2A2A2A; line-height: 1.5;">
+            <strong>{inviter_name}</strong> ti ha invitato a collaborare al viaggio <em>{trip_title}</em> su Voyager.
+            Potrai aggiungere tappe, fare check-in, caricare foto e tenere traccia delle spese insieme.
+          </p>
+          <p style="margin: 28px 0;">
+            <a href="{link}" style="background: #D87A5B; color: #ffffff; padding: 12px 22px; text-decoration: none; border-radius: 999px; font-weight: 600; display: inline-block;">Accetta invito</a>
+          </p>
+          <p style="color: #8B7E72; font-size: 12px;">
+            Se il pulsante non funziona, copia e incolla questo link:<br/>
+            <span style="color: #2B5B84; word-break: break-all;">{link}</span>
+          </p>
+        </div>
+        """
+        msg = Mail(from_email=sender, to_emails=to_email,
+                   subject=f'{inviter_name} ti ha invitato a "{trip_title}" su Voyager',
+                   html_content=html)
+        sg = SendGridAPIClient(api_key)
+        r = sg.send(msg)
+        return 200 <= r.status_code < 300
+    except Exception as e:
+        logging.warning(f"sendgrid err: {e}")
+        return False
+
+
+@api_router.post("/trips/{trip_id}/invites")
+async def create_invite(trip_id: str, body: InviteRequest, user: User = Depends(get_current_user)):
+    """Owner-only. Creates an invite token and (optionally) sends an email. Returns the shareable link."""
+    trip = await _get_owned_trip(trip_id, user.user_id)
+    if not trip:
+        raise HTTPException(status_code=403, detail="Only the owner can invite")
+    token = f"inv_{uuid.uuid4().hex[:18]}"
+    entry = {
+        "token": token,
+        "email": body.email,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_by": user.user_id,
+        "revoked": False,
+        "used_by": None,
+    }
+    await db.trips.update_one({"id": trip_id}, {"$push": {"invite_tokens": entry}})
+    base = (body.base_url or os.environ.get("APP_BASE_URL") or "").rstrip("/")
+    link = f"{base}/trip/{trip_id}/join?token={token}" if base else f"/trip/{trip_id}/join?token={token}"
+    email_sent = False
+    if body.email:
+        email_sent = _send_invite_email(body.email, user.name or "Un amico", trip["title"], link)
+    return {"ok": True, "token": token, "link": link, "email_sent": email_sent}
+
+
+@api_router.post("/trips/{trip_id}/accept-invite")
+async def accept_invite(trip_id: str, token: str, user: User = Depends(get_current_user)):
+    trip = await db.trips.find_one({"id": trip_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    if user.user_id == trip["user_id"]:
+        return {"ok": True, "already_owner": True}
+    if user.user_id in (trip.get("collaborator_user_ids") or []):
+        return {"ok": True, "already_collaborator": True}
+    tokens = trip.get("invite_tokens") or []
+    match = next((t for t in tokens if t.get("token") == token and not t.get("revoked")), None)
+    if not match:
+        raise HTTPException(status_code=403, detail="Invalid or revoked invite token")
+    await db.trips.update_one({"id": trip_id}, {
+        "$addToSet": {"collaborator_user_ids": user.user_id},
+        "$set": {"invite_tokens.$[t].used_by": user.user_id},
+    }, array_filters=[{"t.token": token}])
+    return {"ok": True, "trip_id": trip_id, "title": trip["title"]}
+
+
+@api_router.get("/trips/{trip_id}/collaborators")
+async def list_collaborators(trip_id: str, user: User = Depends(get_current_user)):
+    trip = await _get_accessible_trip(trip_id, user.user_id)
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    owner = await db.users.find_one({"user_id": trip["user_id"]}, {"_id": 0, "user_id": 1, "name": 1, "email": 1, "picture": 1})
+    collabs = []
+    for uid in trip.get("collaborator_user_ids") or []:
+        u = await db.users.find_one({"user_id": uid}, {"_id": 0, "user_id": 1, "name": 1, "email": 1, "picture": 1})
+        if u:
+            collabs.append(u)
+    return {
+        "owner": owner,
+        "is_owner": user.user_id == trip["user_id"],
+        "collaborators": collabs,
+        "pending_invites": [t for t in (trip.get("invite_tokens") or []) if not t.get("revoked") and not t.get("used_by")],
+    }
+
+
+@api_router.delete("/trips/{trip_id}/collaborators/{collab_id}")
+async def remove_collaborator(trip_id: str, collab_id: str, user: User = Depends(get_current_user)):
+    trip = await _get_owned_trip(trip_id, user.user_id)
+    if not trip:
+        raise HTTPException(status_code=403, detail="Only the owner can remove")
+    await db.trips.update_one({"id": trip_id}, {"$pull": {"collaborator_user_ids": collab_id}})
+    return {"ok": True}
+
+
+@api_router.delete("/trips/{trip_id}/invites/{token}")
+async def revoke_invite(trip_id: str, token: str, user: User = Depends(get_current_user)):
+    trip = await _get_owned_trip(trip_id, user.user_id)
+    if not trip:
+        raise HTTPException(status_code=403, detail="Only the owner can revoke")
+    await db.trips.update_one({"id": trip_id}, {
+        "$set": {"invite_tokens.$[t].revoked": True},
+    }, array_filters=[{"t.token": token}])
+    return {"ok": True}
+
+
+@api_router.post("/trips/{trip_id}/leave")
+async def leave_trip(trip_id: str, user: User = Depends(get_current_user)):
+    """A collaborator can remove themselves from a trip."""
+    trip = await db.trips.find_one({"id": trip_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    if user.user_id == trip["user_id"]:
+        raise HTTPException(status_code=400, detail="Owners cannot leave; delete the trip instead")
+    await db.trips.update_one({"id": trip_id}, {"$pull": {"collaborator_user_ids": user.user_id}})
+    return {"ok": True}
+
+
 # ============ STOPS ROUTES ============
 @api_router.get("/trips/{trip_id}/stops", response_model=List[Stop])
 async def list_stops(trip_id: str, user: User = Depends(get_current_user)):
-    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    trip = await _get_accessible_trip(trip_id, user.user_id)
     if not trip:
         raise HTTPException(status_code=404, detail="Trip not found")
     docs = await db.stops.find({"trip_id": trip_id}, {"_id": 0}).sort([("day", 1), ("order", 1)]).to_list(1000)
@@ -368,7 +525,7 @@ async def list_stops(trip_id: str, user: User = Depends(get_current_user)):
 
 @api_router.post("/trips/{trip_id}/stops", response_model=Stop)
 async def create_stop(trip_id: str, body: StopCreate, user: User = Depends(get_current_user)):
-    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    trip = await _get_accessible_trip(trip_id, user.user_id)
     if not trip:
         raise HTTPException(status_code=404, detail="Trip not found")
     # compute next order in the day
@@ -389,7 +546,7 @@ async def update_stop(stop_id: str, body: StopUpdate, user: User = Depends(get_c
     stop = await db.stops.find_one({"id": stop_id}, {"_id": 0})
     if not stop:
         raise HTTPException(status_code=404, detail="Stop not found")
-    trip = await db.trips.find_one({"id": stop["trip_id"], "user_id": user.user_id}, {"_id": 0})
+    trip = await _get_accessible_trip(stop["trip_id"], user.user_id)
     if not trip:
         raise HTTPException(status_code=403, detail="Forbidden")
     update = {k: v for k, v in body.model_dump().items() if v is not None}
@@ -408,7 +565,7 @@ async def delete_stop(stop_id: str, user: User = Depends(get_current_user)):
     stop = await db.stops.find_one({"id": stop_id}, {"_id": 0})
     if not stop:
         raise HTTPException(status_code=404, detail="Stop not found")
-    trip = await db.trips.find_one({"id": stop["trip_id"], "user_id": user.user_id}, {"_id": 0})
+    trip = await _get_accessible_trip(stop["trip_id"], user.user_id)
     if not trip:
         raise HTTPException(status_code=403, detail="Forbidden")
     await db.stops.delete_one({"id": stop_id})
@@ -429,7 +586,7 @@ class ReorderRequest(BaseModel):
 
 @api_router.post("/trips/{trip_id}/stops/reorder")
 async def reorder_stops(trip_id: str, body: ReorderRequest, user: User = Depends(get_current_user)):
-    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    trip = await _get_accessible_trip(trip_id, user.user_id)
     if not trip:
         raise HTTPException(status_code=404, detail="Trip not found")
     for item in body.items:
@@ -460,7 +617,7 @@ async def recalc_times(trip_id: str, user: User = Depends(get_current_user), buf
     Uses: prev_time + prev_duration(default 60m) + Google travel_time(prev→current, ceil) + small buffer.
     Buffer is clamped to 0..10 min (user's rule: "max 10 minutes of slack, pack as tight as possible").
     The first stop of each day keeps its existing time as anchor (or defaults to 09:00 if empty)."""
-    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    trip = await _get_accessible_trip(trip_id, user.user_id)
     if not trip:
         raise HTTPException(status_code=404, detail="Trip not found")
     buffer_min = max(0, min(10, int(buffer_min)))
@@ -524,7 +681,7 @@ def haversine_km(lat1, lng1, lat2, lng2):
 
 @api_router.post("/trips/{trip_id}/stops/optimize")
 async def optimize_route(trip_id: str, day: int, user: User = Depends(get_current_user)):
-    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    trip = await _get_accessible_trip(trip_id, user.user_id)
     if not trip:
         raise HTTPException(status_code=404, detail="Trip not found")
     stops = await db.stops.find({"trip_id": trip_id, "day": day}, {"_id": 0}).to_list(500)
@@ -622,7 +779,7 @@ def parse_hhmm(t: str) -> Optional[int]:
 
 @api_router.get("/trips/{trip_id}/conflicts")
 async def detect_conflicts(trip_id: str, user: User = Depends(get_current_user)):
-    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    trip = await _get_accessible_trip(trip_id, user.user_id)
     if not trip:
         raise HTTPException(status_code=404, detail="Trip not found")
     transport = trip.get("preferred_transport", "walk")
@@ -1054,7 +1211,7 @@ class NextStopRequest(BaseModel):
 @api_router.post("/ai/next-stop")
 async def ai_next_stop(body: NextStopRequest, user: User = Depends(get_current_user)):
     from emergentintegrations.llm.chat import UserMessage
-    trip = await db.trips.find_one({"id": body.trip_id, "user_id": user.user_id}, {"_id": 0})
+    trip = await _get_accessible_trip(body.trip_id, user.user_id)
     if not trip:
         raise HTTPException(status_code=404, detail="Trip not found")
     q = {"trip_id": body.trip_id}
@@ -1093,7 +1250,7 @@ async def upload_document(
     stop_id: Optional[str] = Form(None),
     user: User = Depends(get_current_user),
 ):
-    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    trip = await _get_accessible_trip(trip_id, user.user_id)
     if not trip:
         raise HTTPException(status_code=404, detail="Trip not found")
     content = await file.read()
@@ -1169,7 +1326,7 @@ async def upload_document(
 
 @api_router.get("/trips/{trip_id}/documents")
 async def list_documents(trip_id: str, user: User = Depends(get_current_user)):
-    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    trip = await _get_accessible_trip(trip_id, user.user_id)
     if not trip:
         raise HTTPException(status_code=404, detail="Trip not found")
     # exclude heavy base64 from list
@@ -1182,7 +1339,7 @@ async def download_document(doc_id: str, user: User = Depends(get_current_user))
     doc = await db.documents.find_one({"id": doc_id}, {"_id": 0})
     if not doc:
         raise HTTPException(status_code=404, detail="Not found")
-    trip = await db.trips.find_one({"id": doc["trip_id"], "user_id": user.user_id}, {"_id": 0})
+    trip = await _get_accessible_trip(doc["trip_id"], user.user_id)
     if not trip:
         raise HTTPException(status_code=403, detail="Forbidden")
     raw = base64.b64decode(doc["data_base64"])
@@ -1196,7 +1353,7 @@ async def delete_document(doc_id: str, user: User = Depends(get_current_user)):
     doc = await db.documents.find_one({"id": doc_id}, {"_id": 0})
     if not doc:
         raise HTTPException(status_code=404, detail="Not found")
-    trip = await db.trips.find_one({"id": doc["trip_id"], "user_id": user.user_id}, {"_id": 0})
+    trip = await _get_accessible_trip(doc["trip_id"], user.user_id)
     if not trip:
         raise HTTPException(status_code=403, detail="Forbidden")
     await db.documents.delete_one({"id": doc_id})
@@ -1211,7 +1368,7 @@ class ApplyOcrRequest(BaseModel):
 @api_router.post("/trips/{trip_id}/documents/apply")
 async def apply_ocr_to_itinerary(trip_id: str, body: ApplyOcrRequest, user: User = Depends(get_current_user)):
     """Create stops from OCR data (flight or hotel)."""
-    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    trip = await _get_accessible_trip(trip_id, user.user_id)
     if not trip:
         raise HTTPException(status_code=404, detail="Trip not found")
     doc = await db.documents.find_one({"id": body.doc_id, "trip_id": trip_id}, {"_id": 0})
@@ -1265,7 +1422,7 @@ async def apply_ocr_to_itinerary(trip_id: str, body: ApplyOcrRequest, user: User
 # ============ PDF EXPORT ============
 @api_router.get("/trips/{trip_id}/export")
 async def export_trip_pdf(trip_id: str, user: User = Depends(get_current_user)):
-    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    trip = await _get_accessible_trip(trip_id, user.user_id)
     if not trip:
         raise HTTPException(status_code=404, detail="Trip not found")
     stops = await db.stops.find({"trip_id": trip_id}, {"_id": 0}).sort([("day", 1), ("order", 1)]).to_list(1000)
@@ -1335,6 +1492,8 @@ class Expense(BaseModel):
     day: Optional[int] = None
     note: Optional[str] = None
     receipt_doc_id: Optional[str] = None
+    added_by_user_id: Optional[str] = None
+    added_by_name: Optional[str] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
@@ -1537,7 +1696,7 @@ async def checkin_stop(stop_id: str, body: CheckInRequest, user: User = Depends(
     stop = await db.stops.find_one({"id": stop_id}, {"_id": 0})
     if not stop:
         raise HTTPException(status_code=404, detail="Stop not found")
-    trip = await db.trips.find_one({"id": stop["trip_id"], "user_id": user.user_id}, {"_id": 0})
+    trip = await _get_accessible_trip(stop["trip_id"], user.user_id)
     if not trip:
         raise HTTPException(status_code=403, detail="Forbidden")
     await db.stops.update_one({"id": stop_id}, {"$set": {
@@ -1555,7 +1714,7 @@ async def uncheckin_stop(stop_id: str, user: User = Depends(get_current_user)):
     stop = await db.stops.find_one({"id": stop_id}, {"_id": 0})
     if not stop:
         raise HTTPException(status_code=404, detail="Stop not found")
-    trip = await db.trips.find_one({"id": stop["trip_id"], "user_id": user.user_id}, {"_id": 0})
+    trip = await _get_accessible_trip(stop["trip_id"], user.user_id)
     if not trip:
         raise HTTPException(status_code=403, detail="Forbidden")
     await db.stops.update_one({"id": stop_id}, {"$set": {
@@ -1567,6 +1726,14 @@ async def uncheckin_stop(stop_id: str, user: User = Depends(get_current_user)):
 @api_router.get("/badges")
 async def list_badges(user: User = Depends(get_current_user)):
     docs = await db.badges.find({"user_id": user.user_id}, {"_id": 0}).sort("unlocked_at", -1).to_list(200)
+    trip_ids = list({d.get("trip_id") for d in docs if d.get("trip_id")})
+    trips = await db.trips.find({"id": {"$in": trip_ids}}, {"_id": 0, "id": 1, "title": 1, "destination": 1}).to_list(500)
+    tmap = {t["id"]: t for t in trips}
+    for d in docs:
+        t = tmap.get(d.get("trip_id") or "")
+        if t:
+            d["trip_title"] = t.get("title")
+            d["trip_destination"] = t.get("destination")
     return {"badges": docs, "definitions": BADGE_DEFINITIONS}
 
 
@@ -1576,7 +1743,7 @@ async def upload_stop_photo(stop_id: str, file: UploadFile = File(...), user: Us
     stop = await db.stops.find_one({"id": stop_id}, {"_id": 0})
     if not stop:
         raise HTTPException(status_code=404, detail="Stop not found")
-    trip = await db.trips.find_one({"id": stop["trip_id"], "user_id": user.user_id}, {"_id": 0})
+    trip = await _get_accessible_trip(stop["trip_id"], user.user_id)
     if not trip:
         raise HTTPException(status_code=403, detail="Forbidden")
     raw = await file.read()
@@ -1609,7 +1776,7 @@ async def list_stop_photos(stop_id: str, user: User = Depends(get_current_user))
     stop = await db.stops.find_one({"id": stop_id}, {"_id": 0})
     if not stop:
         return {"photos": []}
-    trip = await db.trips.find_one({"id": stop["trip_id"], "user_id": user.user_id}, {"_id": 0})
+    trip = await _get_accessible_trip(stop["trip_id"], user.user_id)
     if not trip:
         return {"photos": []}
     docs = await db.stop_photos.find({"stop_id": stop_id}, {"_id": 0, "data_base64": 0}).sort("taken_at", 1).to_list(100)
@@ -1621,7 +1788,7 @@ async def get_photo_raw(photo_id: str, user: User = Depends(get_current_user)):
     doc = await db.stop_photos.find_one({"id": photo_id}, {"_id": 0})
     if not doc:
         raise HTTPException(status_code=404, detail="Not found")
-    trip = await db.trips.find_one({"id": doc["trip_id"], "user_id": user.user_id}, {"_id": 0})
+    trip = await _get_accessible_trip(doc["trip_id"], user.user_id)
     if not trip:
         raise HTTPException(status_code=403, detail="Forbidden")
     raw = base64.b64decode(doc["data_base64"])
@@ -1633,7 +1800,7 @@ async def delete_photo(photo_id: str, user: User = Depends(get_current_user)):
     doc = await db.stop_photos.find_one({"id": photo_id}, {"_id": 0})
     if not doc:
         raise HTTPException(status_code=404, detail="Not found")
-    trip = await db.trips.find_one({"id": doc["trip_id"], "user_id": user.user_id}, {"_id": 0})
+    trip = await _get_accessible_trip(doc["trip_id"], user.user_id)
     if not trip:
         raise HTTPException(status_code=403, detail="Forbidden")
     await db.stop_photos.delete_one({"id": photo_id})
@@ -1663,7 +1830,7 @@ async def fx_rate(src: str, dst: str):
 
 @api_router.get("/trips/{trip_id}/expenses")
 async def list_expenses(trip_id: str, user: User = Depends(get_current_user)):
-    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    trip = await _get_accessible_trip(trip_id, user.user_id)
     if not trip:
         raise HTTPException(status_code=404, detail="Trip not found")
     docs = await db.expenses.find({"trip_id": trip_id}, {"_id": 0}).sort("created_at", -1).to_list(2000)
@@ -1672,13 +1839,14 @@ async def list_expenses(trip_id: str, user: User = Depends(get_current_user)):
 
 @api_router.post("/trips/{trip_id}/expenses", response_model=Expense)
 async def create_expense(trip_id: str, body: ExpenseCreate, user: User = Depends(get_current_user)):
-    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    trip = await _get_accessible_trip(trip_id, user.user_id)
     if not trip:
         raise HTTPException(status_code=404, detail="Trip not found")
     base = trip.get("base_currency", "EUR")
     rate = await _fx_rate(body.currency, base)
     amount_base = round(body.amount * rate, 2)
-    exp = Expense(trip_id=trip_id, amount_base=amount_base, **body.model_dump())
+    exp = Expense(trip_id=trip_id, amount_base=amount_base,
+                  added_by_user_id=user.user_id, added_by_name=user.name, **body.model_dump())
     doc = exp.model_dump()
     doc["created_at"] = doc["created_at"].isoformat()
     await db.expenses.insert_one(doc)
@@ -1690,7 +1858,7 @@ async def update_expense(exp_id: str, body: ExpenseUpdate, user: User = Depends(
     exp = await db.expenses.find_one({"id": exp_id}, {"_id": 0})
     if not exp:
         raise HTTPException(status_code=404, detail="Not found")
-    trip = await db.trips.find_one({"id": exp["trip_id"], "user_id": user.user_id}, {"_id": 0})
+    trip = await _get_accessible_trip(exp["trip_id"], user.user_id)
     if not trip:
         raise HTTPException(status_code=403, detail="Forbidden")
     update = {k: v for k, v in body.model_dump().items() if v is not None}
@@ -1712,7 +1880,7 @@ async def delete_expense(exp_id: str, user: User = Depends(get_current_user)):
     exp = await db.expenses.find_one({"id": exp_id}, {"_id": 0})
     if not exp:
         raise HTTPException(status_code=404, detail="Not found")
-    trip = await db.trips.find_one({"id": exp["trip_id"], "user_id": user.user_id}, {"_id": 0})
+    trip = await _get_accessible_trip(exp["trip_id"], user.user_id)
     if not trip:
         raise HTTPException(status_code=403, detail="Forbidden")
     await db.expenses.delete_one({"id": exp_id})
@@ -1721,7 +1889,7 @@ async def delete_expense(exp_id: str, user: User = Depends(get_current_user)):
 
 @api_router.get("/trips/{trip_id}/budget-summary")
 async def budget_summary(trip_id: str, user: User = Depends(get_current_user)):
-    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    trip = await _get_accessible_trip(trip_id, user.user_id)
     if not trip:
         raise HTTPException(status_code=404, detail="Trip not found")
     exps = await db.expenses.find({"trip_id": trip_id}, {"_id": 0}).to_list(5000)
@@ -1763,7 +1931,7 @@ class ReceiptOCRResult(BaseModel):
 
 @api_router.post("/trips/{trip_id}/ocr-receipt")
 async def ocr_receipt(trip_id: str, file: UploadFile = File(...), user: User = Depends(get_current_user)):
-    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    trip = await _get_accessible_trip(trip_id, user.user_id)
     if not trip:
         raise HTTPException(status_code=404, detail="Trip not found")
     raw = await file.read()
@@ -1816,7 +1984,7 @@ class SuggestRequest(BaseModel):
 @api_router.post("/ai/suggestions")
 async def ai_suggestions(body: SuggestRequest, user: User = Depends(get_current_user)):
     """Proactive contextual suggestions. Combines AI idea gen + Google Places nearby filtering."""
-    trip = await db.trips.find_one({"id": body.trip_id, "user_id": user.user_id}, {"_id": 0})
+    trip = await _get_accessible_trip(body.trip_id, user.user_id)
     if not trip:
         raise HTTPException(status_code=404, detail="Trip not found")
 
@@ -1919,7 +2087,7 @@ def _map_price_level(level: Optional[str]) -> Optional[int]:
 async def export_travel_diary(trip_id: str, user: User = Depends(get_current_user)):
     """Rich 'travel diary' PDF with cover, day-by-day visits (with photos + notes),
     budget summary and unlocked badges. Celebrates the completed trip."""
-    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    trip = await _get_accessible_trip(trip_id, user.user_id)
     if not trip:
         raise HTTPException(status_code=404, detail="Trip not found")
     stops = await db.stops.find({"trip_id": trip_id}, {"_id": 0}).sort([("day", 1), ("order", 1)]).to_list(2000)
@@ -2093,7 +2261,7 @@ async def export_travel_diary(trip_id: str, user: User = Depends(get_current_use
 # ============ DAILY RECAP ============
 @api_router.get("/trips/{trip_id}/recap/{day}")
 async def daily_recap(trip_id: str, day: int, user: User = Depends(get_current_user)):
-    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    trip = await _get_accessible_trip(trip_id, user.user_id)
     if not trip:
         raise HTTPException(status_code=404, detail="Trip not found")
     stops = await db.stops.find({"trip_id": trip_id, "day": day}, {"_id": 0}).sort("order", 1).to_list(500)

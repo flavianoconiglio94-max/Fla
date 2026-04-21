@@ -56,8 +56,11 @@ export default function Navbar() {
                   <div className="text-xs text-muted-foreground">{user.email}</div>
                 </div>
                 <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => nav("/trofei")} data-testid="nav-trophies-page-btn">
+                  <Trophy size={14} className="mr-2" /> La mia vetrina
+                </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => setBadgesOpen(true)} data-testid="nav-badges-menu">
-                  <Trophy size={14} className="mr-2" /> I miei trofei
+                  <Trophy size={14} className="mr-2" /> Anteprima trofei
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={async () => { await logout(); nav("/login"); }} data-testid="nav-logout-btn">
                   <LogOut size={14} className="mr-2" /> Esci

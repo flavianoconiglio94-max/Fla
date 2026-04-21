@@ -162,6 +162,7 @@ export default function ExpenseTab({ trip, reloadTrip }) {
                       <div className="flex items-center gap-2">
                         <span className="font-medium">{CAT_LABEL[e.category] || e.category}</span>
                         <span className="text-xs text-muted-foreground">· Giorno {e.day || "?"}</span>
+                        {e.added_by_name && <span className="text-xs text-muted-foreground">· {e.added_by_name}</span>}
                       </div>
                       {e.note && <div className="text-xs text-muted-foreground truncate">{e.note}</div>}
                     </div>

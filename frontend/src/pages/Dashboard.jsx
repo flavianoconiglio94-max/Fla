@@ -8,7 +8,7 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Calendar, MapPin, Plus, Sparkles, Trash2 } from "lucide-react";
+import { Calendar, MapPin, Plus, Sparkles, Trash2, Users } from "lucide-react";
 import { toast } from "sonner";
 
 const VIBE_COVERS = {
@@ -88,35 +88,45 @@ export default function Dashboard() {
           </div>
         ) : (
           <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {trips.map((t, idx) => (
-              <Link
-                to={`/trip/${t.id}`}
-                key={t.id}
-                className="group block rounded-3xl overflow-hidden bg-card border border-border hover:border-[var(--terracotta)]/50 transition anim-fade-up"
-                style={{ animationDelay: `${idx * 60}ms` }}
-                data-testid={`trip-card-${t.id}`}
-              >
-                <div className="relative h-44 overflow-hidden">
-                  <img src={t.cover_image || VIBE_COVERS[t.vibe] || VIBE_COVERS.adventure} alt={t.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700" />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/0" />
-                  <span className="absolute top-3 left-3 label-caps text-white bg-black/30 backdrop-blur px-2 py-1 rounded-full">{t.vibe}</span>
-                  <button
-                    onClick={(e) => { e.preventDefault(); e.stopPropagation(); setToDelete(t); }}
-                    className="absolute top-3 right-3 w-8 h-8 rounded-full bg-black/40 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition"
-                    data-testid={`trip-delete-${t.id}`}
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-                <div className="p-5">
-                  <h3 className="font-display text-2xl tracking-tight">{t.title}</h3>
-                  <div className="mt-2 flex items-center gap-4 text-sm text-muted-foreground">
-                    <span className="flex items-center gap-1"><MapPin size={14} /> {t.destination}</span>
-                    {t.start_date && <span className="flex items-center gap-1"><Calendar size={14} /> {t.start_date}</span>}
+            {trips.map((t, idx) => {
+              const isShared = user && t.user_id !== user.user_id;
+              return (
+                <Link
+                  to={`/trip/${t.id}`}
+                  key={t.id}
+                  className="group block rounded-3xl overflow-hidden bg-card border border-border hover:border-[var(--terracotta)]/50 transition anim-fade-up"
+                  style={{ animationDelay: `${idx * 60}ms` }}
+                  data-testid={`trip-card-${t.id}`}
+                >
+                  <div className="relative h-44 overflow-hidden">
+                    <img src={t.cover_image || VIBE_COVERS[t.vibe] || VIBE_COVERS.adventure} alt={t.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700" />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/0" />
+                    <span className="absolute top-3 left-3 label-caps text-white bg-black/30 backdrop-blur px-2 py-1 rounded-full">{t.vibe}</span>
+                    {isShared && (
+                      <span className="absolute top-3 left-[calc(3rem+var(--vibe-w,40px))] flex items-center gap-1 label-caps text-white bg-[var(--ocean)]/80 backdrop-blur px-2 py-1 rounded-full" data-testid={`trip-shared-${t.id}`}>
+                        <Users size={10} /> Condiviso
+                      </span>
+                    )}
+                    {!isShared && (
+                      <button
+                        onClick={(e) => { e.preventDefault(); e.stopPropagation(); setToDelete(t); }}
+                        className="absolute top-3 right-3 w-8 h-8 rounded-full bg-black/40 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition"
+                        data-testid={`trip-delete-${t.id}`}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
                   </div>
-                </div>
-              </Link>
-            ))}
+                  <div className="p-5">
+                    <h3 className="font-display text-2xl tracking-tight">{t.title}</h3>
+                    <div className="mt-2 flex items-center gap-4 text-sm text-muted-foreground">
+                      <span className="flex items-center gap-1"><MapPin size={14} /> {t.destination}</span>
+                      {t.start_date && <span className="flex items-center gap-1"><Calendar size={14} /> {t.start_date}</span>}
+                    </div>
+                  </div>
+                </Link>
+              );
+            })}
           </div>
         )}
       </main>

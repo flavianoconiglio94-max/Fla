@@ -8,6 +8,8 @@ import Login from "@/pages/Login";
 import Dashboard from "@/pages/Dashboard";
 import NewTrip from "@/pages/NewTrip";
 import TripHome from "@/pages/TripHome";
+import TrophiesPage from "@/pages/TrophiesPage";
+import JoinTrip from "@/pages/JoinTrip";
 import { Toaster } from "@/components/ui/sonner";
 
 function AppRouter() {
@@ -21,7 +23,9 @@ function AppRouter() {
       <Route path="/" element={<Login />} />
       <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
       <Route path="/trip/new" element={<ProtectedRoute><NewTrip /></ProtectedRoute>} />
+      <Route path="/trip/:id/join" element={<ProtectedRoute><JoinTrip /></ProtectedRoute>} />
       <Route path="/trip/:id" element={<ProtectedRoute><TripHome /></ProtectedRoute>} />
+      <Route path="/trofei" element={<ProtectedRoute><TrophiesPage /></ProtectedRoute>} />
     </Routes>
   );
 }

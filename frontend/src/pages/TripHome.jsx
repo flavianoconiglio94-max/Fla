@@ -5,21 +5,28 @@ import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
-import { ArrowLeft, Calendar, Compass, Download, MapPin, Sparkles, BookOpen } from "lucide-react";
+import { ArrowLeft, Calendar, Compass, Download, MapPin, Sparkles, BookOpen, Users } from "lucide-react";
 import ItineraryView from "@/components/ItineraryView";
 import MapRecap from "@/components/MapRecap";
 import WeatherCard from "@/components/WeatherCard";
 import DocumentArchive from "@/components/DocumentArchive";
 import ExpenseTab from "@/components/ExpenseTab";
+import TripProgress from "@/components/TripProgress";
+import CollaboratorsModal from "@/components/CollaboratorsModal";
+import BadgesModal from "@/components/BadgesModal";
+import { useAuth } from "@/contexts/AuthContext";
 import { API } from "@/lib/api";
 
 export default function TripHome() {
   const { id } = useParams();
   const nav = useNavigate();
+  const { user } = useAuth();
   const [trip, setTrip] = useState(null);
   const [stops, setStops] = useState([]);
   const [conflicts, setConflicts] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [collabOpen, setCollabOpen] = useState(false);
+  const [badgesOpen, setBadgesOpen] = useState(false);
 
   const loadAll = useCallback(async () => {
     try {
@@ -110,20 +117,35 @@ export default function TripHome() {
           <button onClick={() => nav("/dashboard")} className="self-start flex items-center gap-2 text-white/90 hover:text-white label-caps" data-testid="trip-back-btn">
             <ArrowLeft size={14} /> Tutti i viaggi
           </button>
-          <div>
-            <span className="label-caps text-white/70">{trip.vibe} · {trip.preferred_transport}</span>
-            <h1 className="font-display text-5xl sm:text-6xl tracking-tight mt-1">{trip.title}</h1>
-            <div className="mt-2 flex flex-wrap gap-4 text-white/85 text-sm">
-              <span className="flex items-center gap-1"><MapPin size={14} /> {trip.destination}</span>
-              {trip.start_date && <span className="flex items-center gap-1"><Calendar size={14} /> {trip.start_date} → {trip.end_date || "?"}</span>}
-              <span className="flex items-center gap-1"><Compass size={14} /> {stops.length} tappe</span>
+          <div className="flex items-end justify-between gap-4 flex-wrap">
+            <div>
+              <span className="label-caps text-white/70">{trip.vibe} · {trip.preferred_transport}</span>
+              <h1 className="font-display text-5xl sm:text-6xl tracking-tight mt-1">{trip.title}</h1>
+              <div className="mt-2 flex flex-wrap gap-4 text-white/85 text-sm">
+                <span className="flex items-center gap-1"><MapPin size={14} /> {trip.destination}</span>
+                {trip.start_date && <span className="flex items-center gap-1"><Calendar size={14} /> {trip.start_date} → {trip.end_date || "?"}</span>}
+                <span className="flex items-center gap-1"><Compass size={14} /> {stops.length} tappe</span>
+                {user && trip.user_id !== user.user_id && (
+                  <span className="flex items-center gap-1 bg-white/20 backdrop-blur px-2 py-0.5 rounded-full text-xs" data-testid="trip-shared-badge">
+                    <Users size={12} /> Condiviso con te
+                  </span>
+                )}
+              </div>
             </div>
+            <Button
+              onClick={() => setCollabOpen(true)}
+              className="rounded-full h-10 bg-white/15 backdrop-blur border border-white/30 text-white hover:bg-white/25"
+              data-testid="trip-invite-btn"
+            >
+              <Users size={14} className="mr-2" /> Invita
+            </Button>
           </div>
         </div>
       </div>
 
       {/* Tabs */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 -mt-6 pb-20 relative z-20" data-testid="trip-home">
+        <TripProgress trip={trip} stops={stops} onBadgesClick={() => setBadgesOpen(true)} />
         <Tabs defaultValue="itinerary" className="w-full">
           <div className="flex items-center justify-between flex-wrap gap-3">
             <TabsList className="glass-nav rounded-full p-1 h-12" data-testid="trip-tabs">
@@ -160,6 +182,9 @@ export default function TripHome() {
           </TabsContent>
         </Tabs>
       </main>
+
+      <CollaboratorsModal open={collabOpen} onClose={() => setCollabOpen(false)} trip={trip} currentUserId={user?.user_id} />
+      <BadgesModal open={badgesOpen} onClose={() => setBadgesOpen(false)} />
     </div>
   );
 }

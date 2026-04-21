@@ -6,6 +6,7 @@ import { api, API } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
+import { Slider } from "@/components/ui/slider";
 import { AlertTriangle, ExternalLink, GripVertical, Plus, Sparkles, Trash2, Wand2, MapPin, Clock, Star, Check, Hourglass } from "lucide-react";
 import StopDetailDrawer from "@/components/StopDetailDrawer";
 import ContextualSuggest from "@/components/ContextualSuggest";
@@ -34,6 +35,14 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
   const [aiSuggestions, setAiSuggestions] = useState(null);
   const [loadingAi, setLoadingAi] = useState(false);
   const [suggestFor, setSuggestFor] = useState(null); // stop id for inline contextual suggest
+  const [bufferMin, setBufferMin] = useState(() => {
+    const saved = typeof window !== "undefined" ? localStorage.getItem("voyager_buffer_min") : null;
+    return saved ? parseInt(saved, 10) : 5;
+  });
+
+  React.useEffect(() => {
+    try { localStorage.setItem("voyager_buffer_min", String(bufferMin)); } catch {}
+  }, [bufferMin]);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
@@ -131,8 +140,8 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
       await api.post(`/trips/${trip.id}/stops/reorder`, {
         items: newOrder.map((s, idx) => ({ stop_id: s.id, day: activeDay, order: idx })),
       });
-      // Ripple effect: recalculate times based on duration + Google travel time
-      await api.post(`/trips/${trip.id}/stops/recalc-times`);
+      // Ripple effect: recalculate times based on duration + Google travel time + buffer
+      await api.post(`/trips/${trip.id}/stops/recalc-times`, null, { params: { buffer_min: bufferMin } });
       toast.success("Orari aggiornati");
       reload();
     } catch { toast.error("Riordinamento fallito"); }
@@ -141,7 +150,7 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
   const optimize = async () => {
     try {
       await api.post(`/trips/${trip.id}/stops/optimize`, null, { params: { day: activeDay } });
-      await api.post(`/trips/${trip.id}/stops/recalc-times`);
+      await api.post(`/trips/${trip.id}/stops/recalc-times`, null, { params: { buffer_min: bufferMin } });
       toast.success("Percorso ottimizzato");
       reload();
     } catch { toast.error("Ottimizzazione fallita"); }
@@ -205,7 +214,21 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
             <p className="label-caps">Giorno {activeDay}</p>
             <h2 className="font-display text-3xl tracking-tight">Il tuo percorso</h2>
           </div>
-          <div className="flex gap-2">
+          <div className="flex gap-2 flex-wrap items-center">
+            <div className="hidden md:flex items-center gap-3 px-4 h-10 rounded-full bg-secondary/60 border border-border" data-testid="buffer-control">
+              <span className="label-caps text-[10px]">Margine</span>
+              <div className="w-28">
+                <Slider
+                  value={[bufferMin]}
+                  onValueChange={(v) => setBufferMin(v[0])}
+                  min={0}
+                  max={10}
+                  step={1}
+                  data-testid="buffer-slider"
+                />
+              </div>
+              <span className="font-mono text-xs w-10 text-right" data-testid="buffer-value">{bufferMin}m</span>
+            </div>
             <Button variant="outline" onClick={optimize} className="rounded-full" data-testid="optimize-route-btn">
               <Wand2 size={14} className="mr-2" /> Ottimizza
             </Button>
