@@ -24,6 +24,7 @@ function AppRouter() {
       <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
       <Route path="/trip/new" element={<ProtectedRoute><NewTrip /></ProtectedRoute>} />
       <Route path="/trip/:id/join" element={<ProtectedRoute><JoinTrip /></ProtectedRoute>} />
+      <Route path="/i/:token" element={<ProtectedRoute><JoinTrip /></ProtectedRoute>} />
       <Route path="/trip/:id" element={<ProtectedRoute><TripHome /></ProtectedRoute>} />
       <Route path="/trofei" element={<ProtectedRoute><TrophiesPage /></ProtectedRoute>} />
     </Routes>

@@ -421,7 +421,15 @@ async def create_invite(trip_id: str, body: InviteRequest, user: User = Depends(
     trip = await _get_owned_trip(trip_id, user.user_id)
     if not trip:
         raise HTTPException(status_code=403, detail="Only the owner can invite")
-    token = f"inv_{uuid.uuid4().hex[:18]}"
+    # Short URL-safe alphanumeric token (lowercase hex 10 chars = 40 bits).
+    # No recognisable prefix → reduces false positives on mail filters / Safe Browsing.
+    token = uuid.uuid4().hex[:10]
+    # Collision guard (extremely unlikely but cheap): if already exists globally, regenerate up to 3 times
+    for _ in range(3):
+        exists = await db.trips.find_one({"invite_tokens.token": token}, {"_id": 1, "id": 1})
+        if not exists:
+            break
+        token = uuid.uuid4().hex[:10]
     entry = {
         "token": token,
         "email": body.email,
@@ -432,15 +440,63 @@ async def create_invite(trip_id: str, body: InviteRequest, user: User = Depends(
     }
     await db.trips.update_one({"id": trip_id}, {"$push": {"invite_tokens": entry}})
     base = (body.base_url or os.environ.get("APP_BASE_URL") or "").rstrip("/")
-    link = f"{base}/trip/{trip_id}/join?token={token}" if base else f"/trip/{trip_id}/join?token={token}"
+    # Clean path-based link (no query string) — looks like Notion/Slack invite URLs
+    link = f"{base}/i/{token}" if base else f"/i/{token}"
     email_sent = False
     if body.email:
         email_sent = _send_invite_email(body.email, user.name or "Un amico", trip["title"], link)
     return {"ok": True, "token": token, "link": link, "email_sent": email_sent}
 
 
+@api_router.get("/invites/{token}")
+async def preview_invite(token: str, user: User = Depends(get_current_user)):
+    """Resolve an invite token to its trip for a preview page (before the user clicks 'Accept')."""
+    trip = await db.trips.find_one({"invite_tokens.token": token}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=404, detail="Invito non trovato")
+    entry = next((t for t in (trip.get("invite_tokens") or []) if t.get("token") == token), None)
+    if not entry or entry.get("revoked"):
+        raise HTTPException(status_code=410, detail="Invito scaduto o revocato")
+    owner = await db.users.find_one({"user_id": trip["user_id"]}, {"_id": 0, "name": 1, "picture": 1})
+    already = (user.user_id == trip["user_id"]) or (user.user_id in (trip.get("collaborator_user_ids") or []))
+    return {
+        "trip_id": trip["id"],
+        "title": trip.get("title"),
+        "destination": trip.get("destination"),
+        "cover_image": trip.get("cover_image"),
+        "vibe": trip.get("vibe"),
+        "start_date": trip.get("start_date"),
+        "end_date": trip.get("end_date"),
+        "inviter_name": (owner or {}).get("name"),
+        "inviter_picture": (owner or {}).get("picture"),
+        "already_member": already,
+        "is_owner": user.user_id == trip["user_id"],
+    }
+
+
+@api_router.post("/invites/{token}/accept")
+async def accept_invite_by_token(token: str, user: User = Depends(get_current_user)):
+    """Accept invite using just the token (new clean URL scheme)."""
+    trip = await db.trips.find_one({"invite_tokens.token": token}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=404, detail="Invito non trovato")
+    entry = next((t for t in (trip.get("invite_tokens") or []) if t.get("token") == token), None)
+    if not entry or entry.get("revoked"):
+        raise HTTPException(status_code=410, detail="Invito scaduto o revocato")
+    if user.user_id == trip["user_id"]:
+        return {"ok": True, "already_owner": True, "trip_id": trip["id"], "title": trip["title"]}
+    if user.user_id in (trip.get("collaborator_user_ids") or []):
+        return {"ok": True, "already_collaborator": True, "trip_id": trip["id"], "title": trip["title"]}
+    await db.trips.update_one({"id": trip["id"]}, {
+        "$addToSet": {"collaborator_user_ids": user.user_id},
+        "$set": {"invite_tokens.$[t].used_by": user.user_id},
+    }, array_filters=[{"t.token": token}])
+    return {"ok": True, "trip_id": trip["id"], "title": trip["title"]}
+
+
 @api_router.post("/trips/{trip_id}/accept-invite")
 async def accept_invite(trip_id: str, token: str, user: User = Depends(get_current_user)):
+    """Legacy accept-invite endpoint (kept for backward compatibility with old links)."""
     trip = await db.trips.find_one({"id": trip_id}, {"_id": 0})
     if not trip:
         raise HTTPException(status_code=404, detail="Trip not found")
@@ -2297,6 +2353,17 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def add_security_headers(request, call_next):
+    """Basic security headers — reduces the chance browsers/AV heuristics flag the page as phishing."""
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "geolocation=(self)")
+    return response
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)

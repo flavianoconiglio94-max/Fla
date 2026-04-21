@@ -1,0 +1,31 @@
+{
+  "summary": "Iteration 5 E2E validation of the new short invite URL (/i/:token), preview page flow, backward compatibility, and security headers. Backend 9/9 pytest PASS. Frontend 6/6 Playwright checks PASS. Full non-owner accept flow (preview → Accetta → /trip/:id → revisit shows 'Sei già dentro') verified against live preview with a seeded second user.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration5_invite_short_url.py",
+    "/app/test_reports/pytest/iter5.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "POST /api/trips/{id}/accept-invite (legacy) still short-circuits on owner/collaborator BEFORE validating the token (pre-existing, same as iter4). Not a new regression. Owner hitting legacy URL with any (even bogus) token still gets 200 already_owner=true. New POST /api/invites/{token}/accept correctly validates token first (404/410 then already_owner).",
+    "create_invite does up to 3 collision retries but only checks existence, not used_by/revoked state — fine given ~40 bits of entropy but worth a note.",
+    "Security headers use setdefault — if another middleware adds e.g. a different X-Frame-Options value, it won't be overwritten. Current behaviour is acceptable since no other middleware touches these. For stricter posture consider forcing the values.",
+    "JoinTrip.jsx uses try/catch fallback from /api/invites/{token}/accept to legacy /trip/:id/accept-invite — but the fallback only runs when routeTripId is present (i.e. legacy /trip/:id/join?token=X). For pure /i/:token routes this is correct; good.",
+    "FE preview card renders correctly when cover_image is null (conditional block) — confirmed in live test."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration5_invite_short_url.py (new, 9 tests)"
+  ],
+  "success_rate": {"backend": "100% (9/9)", "frontend": "100% (6/6)"},
+  "test_credentials": "Owner: session_token=test_session_1776765543270 (user_id=test-user-1776718149678). Non-owner (seeded directly into Mongo for this iteration): user_id=test-user-2-inv5, session_token=test_session_inv5_1776782099. Trip: trip_45edc5d0925b.",
+  "seed_data_creation": "Inserted user test-user-2-inv5 + user_sessions row test_session_inv5_1776782099 (7d TTL) directly via motor. Used to test the full non-owner accept flow. After test, removed the user from trip's collaborators. The user/session rows are left in place (harmless, scoped to test_database).",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "The iter5 test file covers: token format (10-char lowercase hex, no inv_ prefix, /i/ path), preview 200/404/410, accept 404/410/owner-fastpath, legacy /trip/:id/accept-invite compat, and security headers (X-Content-Type-Options, X-Frame-Options, Referrer-Policy, Permissions-Policy). Non-owner full accept flow was validated live with Playwright using the seeded second user. If you need to re-run the non-owner path, the Mongo user/session rows are still present; just POST /api/invites/{token}/accept with Bearer test_session_inv5_1776782099 then DELETE /api/trips/trip_45edc5d0925b/collaborators/test-user-2-inv5 to reset. The older iter4 tests (21) are unaffected and should still pass.",
+  "rca of the issue": "N/A — no issues found. All spec points verified: short hex token without inv_ prefix, clean /i/<token> path link, preview payload with correct keys, 404/410 for bogus/revoked, accept-by-token adds collaborator, legacy endpoint still works, security headers present on all /api responses. FE preview card renders with inviter avatar/name, title, destination, dates and vibe; Accetta button triggers accept and navigates to /trip/:id; subsequent visit shows 'Sei già dentro'; invalid/revoked tokens show the error card; CollaboratorsModal generates short /i/ links."
+}
