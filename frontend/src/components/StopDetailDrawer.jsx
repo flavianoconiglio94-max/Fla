@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { api, API } from "@/lib/api";
 import { toast } from "sonner";
-import { ExternalLink, Save, Sparkles, Star, Trash2 } from "lucide-react";
+import { ExternalLink, Save, Sparkles, Star, Trash2, Camera, X } from "lucide-react";
 
 const TYPES = ["attraction", "restaurant", "bar", "hotel", "transport", "other"];
 const TYPE_LABELS = {
@@ -29,11 +29,22 @@ export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
   const [placeQ, setPlaceQ] = useState(stop.address || "");
   const [placeSugg, setPlaceSugg] = useState([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [photos, setPhotos] = useState([]);
+  const [photoUploading, setPhotoUploading] = useState(false);
+
+  const loadPhotos = async () => {
+    try {
+      const r = await api.get(`/stops/${stop.id}/photos`);
+      setPhotos(r.data.photos || []);
+    } catch {}
+  };
 
   useEffect(() => {
     setForm({ ...stop });
     setPlaceQ(stop.address || "");
     setPlaceSugg([]);
+    loadPhotos();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stop]);
 
   const searchPlace = async (q) => {
@@ -125,6 +136,26 @@ export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
       reload();
     } catch { toast.error("AI fallita"); }
     finally { setLoadingAi(false); }
+  };
+
+  const uploadPhoto = async (file) => {
+    if (!file) return;
+    setPhotoUploading(true);
+    const fd = new FormData();
+    fd.append("file", file);
+    try {
+      await api.post(`/stops/${stop.id}/photos`, fd, { headers: { "Content-Type": "multipart/form-data" } });
+      toast.success("Foto caricata");
+      loadPhotos();
+    } catch { toast.error("Upload fallito"); }
+    finally { setPhotoUploading(false); }
+  };
+
+  const deletePhoto = async (pid) => {
+    try {
+      await api.delete(`/photos/${pid}`);
+      setPhotos(ps => ps.filter(p => p.id !== pid));
+    } catch { toast.error("Errore"); }
   };
 
   const gmapsUrl = form.place_id
@@ -241,6 +272,46 @@ export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
             <Label className="label-caps">Note</Label>
             <Textarea value={form.notes || ""} onChange={e => setForm({ ...form, notes: e.target.value })} rows={4} className="mt-2" data-testid="stop-notes-input" />
           </div>
+        </div>
+
+        {/* Photo Log */}
+        <div className="mt-6" data-testid="stop-photo-log">
+          <div className="flex items-center justify-between mb-3">
+            <Label className="label-caps">Diario fotografico</Label>
+            <label className="cursor-pointer inline-flex items-center gap-1.5 text-xs px-3 h-8 rounded-full bg-[var(--terracotta)] text-white hover:bg-[#C46B4D] transition">
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={e => e.target.files?.[0] && uploadPhoto(e.target.files[0])}
+                data-testid="stop-photo-input"
+              />
+              <Camera size={12} /> {photoUploading ? "Caricamento…" : "Aggiungi foto"}
+            </label>
+          </div>
+          {photos.length === 0 ? (
+            <p className="text-xs text-muted-foreground">Nessuna foto ancora. Immortala questo momento.</p>
+          ) : (
+            <div className="grid grid-cols-3 gap-2">
+              {photos.map(p => (
+                <div key={p.id} className="relative group rounded-xl overflow-hidden aspect-square bg-secondary" data-testid={`stop-photo-${p.id}`}>
+                  <img
+                    src={`${API}/photos/${p.id}/raw`}
+                    alt="stop"
+                    className="w-full h-full object-cover"
+                    loading="lazy"
+                  />
+                  <button
+                    onClick={() => deletePhoto(p.id)}
+                    className="absolute top-1 right-1 bg-black/60 text-white rounded-full w-6 h-6 flex items-center justify-center opacity-0 group-hover:opacity-100 transition"
+                    data-testid={`stop-photo-del-${p.id}`}
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="flex gap-2 mt-6">

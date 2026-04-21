@@ -81,6 +81,11 @@ class Stop(BaseModel):
     rating: Optional[float] = None
     notes: Optional[str] = None
     duration_min: Optional[int] = None  # time spent at stop (minutes); optional
+    price_level: Optional[int] = None   # 1-4 ($-$$$$)
+    checked_in: bool = False
+    checked_in_at: Optional[datetime] = None
+    checked_in_lat: Optional[float] = None
+    checked_in_lng: Optional[float] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
@@ -116,6 +121,7 @@ class StopUpdate(BaseModel):
     rating: Optional[float] = None
     notes: Optional[str] = None
     duration_min: Optional[int] = None
+    price_level: Optional[int] = None
 
 
 class Trip(BaseModel):
@@ -132,6 +138,8 @@ class Trip(BaseModel):
     preferred_transport: Literal["walk", "bike", "car", "moto", "transit", "plane"] = "walk"
     cover_image: Optional[str] = None
     notes: Optional[str] = None
+    budget_target: Optional[float] = None
+    base_currency: str = "EUR"
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
@@ -146,6 +154,8 @@ class TripCreate(BaseModel):
     preferred_transport: str = "walk"
     cover_image: Optional[str] = None
     notes: Optional[str] = None
+    budget_target: Optional[float] = None
+    base_currency: str = "EUR"
 
 
 class TripUpdate(BaseModel):
@@ -159,6 +169,8 @@ class TripUpdate(BaseModel):
     preferred_transport: Optional[str] = None
     cover_image: Optional[str] = None
     notes: Optional[str] = None
+    budget_target: Optional[float] = None
+    base_currency: Optional[str] = None
 
 
 class Document(BaseModel):
@@ -1296,6 +1308,550 @@ async def export_trip_pdf(trip_id: str, user: User = Depends(get_current_user)):
     return StreamingResponse(buf, media_type="application/pdf", headers={
         "Content-Disposition": f'attachment; filename="{trip["title"].replace(" ","_")}.pdf"'
     })
+
+
+# ============ CHECK-IN + BADGES + EXPENSES + PHOTOS ============
+
+EXPENSE_CATEGORIES = ["transport", "lodging", "food", "attractions", "shopping", "other"]
+
+
+class Expense(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(default_factory=lambda: f"exp_{uuid.uuid4().hex[:12]}")
+    trip_id: str
+    stop_id: Optional[str] = None
+    amount: float
+    currency: str = "EUR"
+    amount_base: Optional[float] = None  # converted to trip.base_currency
+    category: str = "other"
+    date: Optional[str] = None  # YYYY-MM-DD
+    day: Optional[int] = None
+    note: Optional[str] = None
+    receipt_doc_id: Optional[str] = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class ExpenseCreate(BaseModel):
+    stop_id: Optional[str] = None
+    amount: float
+    currency: str = "EUR"
+    category: str = "other"
+    date: Optional[str] = None
+    day: Optional[int] = None
+    note: Optional[str] = None
+    receipt_doc_id: Optional[str] = None
+
+
+class ExpenseUpdate(BaseModel):
+    stop_id: Optional[str] = None
+    amount: Optional[float] = None
+    currency: Optional[str] = None
+    category: Optional[str] = None
+    date: Optional[str] = None
+    day: Optional[int] = None
+    note: Optional[str] = None
+
+
+class StopPhoto(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(default_factory=lambda: f"ph_{uuid.uuid4().hex[:12]}")
+    stop_id: str
+    trip_id: str
+    data_base64: str
+    content_type: str = "image/jpeg"
+    taken_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class Badge(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(default_factory=lambda: f"badge_{uuid.uuid4().hex[:12]}")
+    user_id: str
+    slug: str
+    name: str
+    icon: str  # lucide name or emoji-free label
+    description: str
+    trip_id: Optional[str] = None
+    unlocked_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+BADGE_DEFINITIONS = [
+    {"slug": "first_checkin", "name": "Primo Check-in", "icon": "Compass", "description": "Hai completato la tua prima tappa"},
+    {"slug": "urban_explorer", "name": "Esploratore Urbano", "icon": "Map", "description": "10 attrazioni visitate"},
+    {"slug": "gourmet", "name": "Gourmet", "icon": "UtensilsCrossed", "description": "5 ristoranti completati"},
+    {"slug": "night_owl", "name": "Nottambulo", "icon": "Moon", "description": "3 bar visitati"},
+    {"slug": "day_complete", "name": "Giorno Pieno", "icon": "Sun", "description": "Tutte le tappe di un giorno completate"},
+    {"slug": "trip_complete", "name": "Viaggio Completato", "icon": "Trophy", "description": "Tutte le tappe di un viaggio completate"},
+    {"slug": "budget_master", "name": "Budget Master", "icon": "PiggyBank", "description": "Hai concluso il viaggio sotto il budget"},
+    {"slug": "photographer", "name": "Fotoreporter", "icon": "Camera", "description": "Hai caricato 10 foto"},
+    {"slug": "optimizer", "name": "Ottimizzatore", "icon": "Wand2", "description": "Hai ottimizzato un percorso"},
+    {"slug": "planner", "name": "Pianificatore", "icon": "ListChecks", "description": "Hai aggiunto 20 tappe"},
+]
+
+
+async def _award_badge(user_id: str, slug: str, trip_id: Optional[str] = None):
+    existing = await db.badges.find_one({"user_id": user_id, "slug": slug}, {"_id": 0})
+    if existing:
+        return None
+    defn = next((b for b in BADGE_DEFINITIONS if b["slug"] == slug), None)
+    if not defn:
+        return None
+    badge = Badge(user_id=user_id, slug=slug, name=defn["name"], icon=defn["icon"],
+                  description=defn["description"], trip_id=trip_id)
+    doc = badge.model_dump()
+    doc["unlocked_at"] = doc["unlocked_at"].isoformat()
+    await db.badges.insert_one(doc)
+    return badge
+
+
+async def _check_award_badges(user_id: str, trip_id: str):
+    """Evaluate and award badges based on user's activity."""
+    new_badges = []
+    all_stops = await db.stops.find({}, {"_id": 0}).to_list(5000)
+    # only user's trips
+    user_trip_ids = [t["id"] for t in await db.trips.find({"user_id": user_id}, {"_id": 0, "id": 1}).to_list(500)]
+    user_stops = [s for s in all_stops if s["trip_id"] in user_trip_ids]
+    checked = [s for s in user_stops if s.get("checked_in")]
+
+    if len(checked) >= 1:
+        b = await _award_badge(user_id, "first_checkin", trip_id);  b and new_badges.append(b)
+    attractions = [s for s in checked if s.get("type") == "attraction"]
+    if len(attractions) >= 10:
+        b = await _award_badge(user_id, "urban_explorer", trip_id); b and new_badges.append(b)
+    restaurants = [s for s in checked if s.get("type") == "restaurant"]
+    if len(restaurants) >= 5:
+        b = await _award_badge(user_id, "gourmet", trip_id); b and new_badges.append(b)
+    bars = [s for s in checked if s.get("type") == "bar"]
+    if len(bars) >= 3:
+        b = await _award_badge(user_id, "night_owl", trip_id); b and new_badges.append(b)
+    if len(user_stops) >= 20:
+        b = await _award_badge(user_id, "planner", trip_id); b and new_badges.append(b)
+    # Day complete: all stops in a day are checked
+    trip_stops = [s for s in user_stops if s["trip_id"] == trip_id]
+    by_day: Dict[int, list] = {}
+    for s in trip_stops:
+        by_day.setdefault(s["day"], []).append(s)
+    for day, ds in by_day.items():
+        if ds and all(x.get("checked_in") for x in ds):
+            b = await _award_badge(user_id, "day_complete", trip_id); b and new_badges.append(b)
+            break
+    # Trip complete: all stops of trip checked
+    if trip_stops and all(s.get("checked_in") for s in trip_stops):
+        b = await _award_badge(user_id, "trip_complete", trip_id); b and new_badges.append(b)
+    # Photographer
+    photo_count = await db.stop_photos.count_documents({"trip_id": {"$in": user_trip_ids}})
+    if photo_count >= 10:
+        b = await _award_badge(user_id, "photographer", trip_id); b and new_badges.append(b)
+    return new_badges
+
+
+class CheckInRequest(BaseModel):
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+
+
+@api_router.post("/stops/{stop_id}/checkin")
+async def checkin_stop(stop_id: str, body: CheckInRequest, user: User = Depends(get_current_user)):
+    stop = await db.stops.find_one({"id": stop_id}, {"_id": 0})
+    if not stop:
+        raise HTTPException(status_code=404, detail="Stop not found")
+    trip = await db.trips.find_one({"id": stop["trip_id"], "user_id": user.user_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    await db.stops.update_one({"id": stop_id}, {"$set": {
+        "checked_in": True,
+        "checked_in_at": datetime.now(timezone.utc).isoformat(),
+        "checked_in_lat": body.lat,
+        "checked_in_lng": body.lng,
+    }})
+    new_badges = await _check_award_badges(user.user_id, stop["trip_id"])
+    return {"ok": True, "new_badges": [b.model_dump(mode="json") for b in new_badges]}
+
+
+@api_router.post("/stops/{stop_id}/uncheckin")
+async def uncheckin_stop(stop_id: str, user: User = Depends(get_current_user)):
+    stop = await db.stops.find_one({"id": stop_id}, {"_id": 0})
+    if not stop:
+        raise HTTPException(status_code=404, detail="Stop not found")
+    trip = await db.trips.find_one({"id": stop["trip_id"], "user_id": user.user_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    await db.stops.update_one({"id": stop_id}, {"$set": {
+        "checked_in": False, "checked_in_at": None, "checked_in_lat": None, "checked_in_lng": None,
+    }})
+    return {"ok": True}
+
+
+@api_router.get("/badges")
+async def list_badges(user: User = Depends(get_current_user)):
+    docs = await db.badges.find({"user_id": user.user_id}, {"_id": 0}).sort("unlocked_at", -1).to_list(200)
+    return {"badges": docs, "definitions": BADGE_DEFINITIONS}
+
+
+# ============ PHOTOS ============
+@api_router.post("/stops/{stop_id}/photos")
+async def upload_stop_photo(stop_id: str, file: UploadFile = File(...), user: User = Depends(get_current_user)):
+    stop = await db.stops.find_one({"id": stop_id}, {"_id": 0})
+    if not stop:
+        raise HTTPException(status_code=404, detail="Stop not found")
+    trip = await db.trips.find_one({"id": stop["trip_id"], "user_id": user.user_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    raw = await file.read()
+    # compress if too large (>1.5 MB) – keep quality reasonable
+    try:
+        from PIL import Image
+        img = Image.open(io.BytesIO(raw))
+        img = img.convert("RGB")
+        max_side = 1600
+        if max(img.size) > max_side:
+            ratio = max_side / max(img.size)
+            img = img.resize((int(img.width * ratio), int(img.height * ratio)))
+        out = io.BytesIO()
+        img.save(out, format="JPEG", quality=82, optimize=True)
+        raw = out.getvalue()
+        content_type = "image/jpeg"
+    except Exception:
+        content_type = file.content_type or "image/jpeg"
+    b64 = base64.b64encode(raw).decode()
+    ph = StopPhoto(stop_id=stop_id, trip_id=stop["trip_id"], data_base64=b64, content_type=content_type)
+    d = ph.model_dump()
+    d["taken_at"] = d["taken_at"].isoformat()
+    await db.stop_photos.insert_one(d)
+    await _check_award_badges(user.user_id, stop["trip_id"])
+    return {"id": ph.id, "content_type": content_type}
+
+
+@api_router.get("/stops/{stop_id}/photos")
+async def list_stop_photos(stop_id: str, user: User = Depends(get_current_user)):
+    stop = await db.stops.find_one({"id": stop_id}, {"_id": 0})
+    if not stop:
+        return {"photos": []}
+    trip = await db.trips.find_one({"id": stop["trip_id"], "user_id": user.user_id}, {"_id": 0})
+    if not trip:
+        return {"photos": []}
+    docs = await db.stop_photos.find({"stop_id": stop_id}, {"_id": 0, "data_base64": 0}).sort("taken_at", 1).to_list(100)
+    return {"photos": docs}
+
+
+@api_router.get("/photos/{photo_id}/raw")
+async def get_photo_raw(photo_id: str, user: User = Depends(get_current_user)):
+    doc = await db.stop_photos.find_one({"id": photo_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Not found")
+    trip = await db.trips.find_one({"id": doc["trip_id"], "user_id": user.user_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    raw = base64.b64decode(doc["data_base64"])
+    return StreamingResponse(io.BytesIO(raw), media_type=doc.get("content_type", "image/jpeg"))
+
+
+@api_router.delete("/photos/{photo_id}")
+async def delete_photo(photo_id: str, user: User = Depends(get_current_user)):
+    doc = await db.stop_photos.find_one({"id": photo_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Not found")
+    trip = await db.trips.find_one({"id": doc["trip_id"], "user_id": user.user_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    await db.stop_photos.delete_one({"id": photo_id})
+    return {"ok": True}
+
+
+# ============ EXPENSES ============
+async def _fx_rate(src: str, dst: str) -> float:
+    """Fetch currency conversion rate (src -> dst) via exchangerate.host (free, no key)."""
+    if src == dst:
+        return 1.0
+    try:
+        async with httpx.AsyncClient(timeout=8) as http:
+            r = await http.get("https://api.frankfurter.dev/v1/latest", params={"base": src, "symbols": dst})
+            if r.status_code == 200:
+                return float(r.json().get("rates", {}).get(dst, 1.0))
+    except Exception as e:
+        logging.warning(f"fx err: {e}")
+    return 1.0
+
+
+@api_router.get("/fx")
+async def fx_rate(src: str, dst: str):
+    rate = await _fx_rate(src, dst)
+    return {"src": src, "dst": dst, "rate": rate}
+
+
+@api_router.get("/trips/{trip_id}/expenses")
+async def list_expenses(trip_id: str, user: User = Depends(get_current_user)):
+    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    docs = await db.expenses.find({"trip_id": trip_id}, {"_id": 0}).sort("created_at", -1).to_list(2000)
+    return {"expenses": docs}
+
+
+@api_router.post("/trips/{trip_id}/expenses", response_model=Expense)
+async def create_expense(trip_id: str, body: ExpenseCreate, user: User = Depends(get_current_user)):
+    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    base = trip.get("base_currency", "EUR")
+    rate = await _fx_rate(body.currency, base)
+    amount_base = round(body.amount * rate, 2)
+    exp = Expense(trip_id=trip_id, amount_base=amount_base, **body.model_dump())
+    doc = exp.model_dump()
+    doc["created_at"] = doc["created_at"].isoformat()
+    await db.expenses.insert_one(doc)
+    return exp
+
+
+@api_router.patch("/expenses/{exp_id}", response_model=Expense)
+async def update_expense(exp_id: str, body: ExpenseUpdate, user: User = Depends(get_current_user)):
+    exp = await db.expenses.find_one({"id": exp_id}, {"_id": 0})
+    if not exp:
+        raise HTTPException(status_code=404, detail="Not found")
+    trip = await db.trips.find_one({"id": exp["trip_id"], "user_id": user.user_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    update = {k: v for k, v in body.model_dump().items() if v is not None}
+    if "amount" in update or "currency" in update:
+        amount = update.get("amount", exp["amount"])
+        currency = update.get("currency", exp["currency"])
+        rate = await _fx_rate(currency, trip.get("base_currency", "EUR"))
+        update["amount_base"] = round(amount * rate, 2)
+    if update:
+        await db.expenses.update_one({"id": exp_id}, {"$set": update})
+    doc = await db.expenses.find_one({"id": exp_id}, {"_id": 0})
+    if isinstance(doc.get("created_at"), str):
+        doc["created_at"] = datetime.fromisoformat(doc["created_at"])
+    return doc
+
+
+@api_router.delete("/expenses/{exp_id}")
+async def delete_expense(exp_id: str, user: User = Depends(get_current_user)):
+    exp = await db.expenses.find_one({"id": exp_id}, {"_id": 0})
+    if not exp:
+        raise HTTPException(status_code=404, detail="Not found")
+    trip = await db.trips.find_one({"id": exp["trip_id"], "user_id": user.user_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    await db.expenses.delete_one({"id": exp_id})
+    return {"ok": True}
+
+
+@api_router.get("/trips/{trip_id}/budget-summary")
+async def budget_summary(trip_id: str, user: User = Depends(get_current_user)):
+    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    exps = await db.expenses.find({"trip_id": trip_id}, {"_id": 0}).to_list(5000)
+    total = sum((e.get("amount_base") or 0) for e in exps)
+    by_category: Dict[str, float] = {}
+    by_day: Dict[str, float] = {}
+    for e in exps:
+        c = e.get("category") or "other"
+        by_category[c] = by_category.get(c, 0) + (e.get("amount_base") or 0)
+        d = e.get("date") or f"day-{e.get('day') or 0}"
+        by_day[d] = by_day.get(d, 0) + (e.get("amount_base") or 0)
+    budget = trip.get("budget_target")
+    pct = round((total / budget) * 100, 1) if budget else None
+    # Award budget_master if done and under budget
+    if budget and trip.get("end_date"):
+        try:
+            if date.fromisoformat(trip["end_date"]) < date.today() and total <= budget:
+                await _award_badge(user.user_id, "budget_master", trip_id)
+        except Exception:
+            pass
+    return {
+        "total": round(total, 2),
+        "budget": budget,
+        "currency": trip.get("base_currency", "EUR"),
+        "percent": pct,
+        "by_category": {k: round(v, 2) for k, v in by_category.items()},
+        "by_day": {k: round(v, 2) for k, v in by_day.items()},
+    }
+
+
+# ============ RECEIPT OCR ============
+class ReceiptOCRResult(BaseModel):
+    amount: Optional[float] = None
+    currency: Optional[str] = None
+    category: Optional[str] = None
+    merchant: Optional[str] = None
+    date: Optional[str] = None
+
+
+@api_router.post("/trips/{trip_id}/ocr-receipt")
+async def ocr_receipt(trip_id: str, file: UploadFile = File(...), user: User = Depends(get_current_user)):
+    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    raw = await file.read()
+    b64 = base64.b64encode(raw).decode()
+    ctype = file.content_type or "image/jpeg"
+    result: Dict[str, Any] = {}
+    try:
+        from emergentintegrations.llm.chat import UserMessage, ImageContent
+        system = (
+            "You extract receipt data. Return ONLY JSON: {\"amount\": float, \"currency\": 3-letter ISO (EUR/USD/GBP…), "
+            "\"category\": one of ['transport','lodging','food','attractions','shopping','other'], "
+            "\"merchant\": string, \"date\": \"YYYY-MM-DD\" or null}. "
+            "Map: restaurants/bars/grocery→food; taxi/bus/train/flight→transport; hotel/airbnb→lodging; "
+            "museum/tour/ticket→attractions; clothes/souvenirs→shopping. No markdown."
+        )
+        chat = await get_llm_chat(f"ocr_receipt_{uuid.uuid4().hex[:8]}", system)
+        if ctype.startswith("image/"):
+            img = ImageContent(image_base64=b64)
+            msg = UserMessage(text="Extract receipt data.", file_contents=[img])
+            resp = await chat.send_message(msg)
+        else:
+            resp = ""
+        import json, re
+        m = re.search(r"\{.*\}", resp, re.S)
+        if m:
+            result = json.loads(m.group(0))
+    except Exception as e:
+        logging.warning(f"receipt ocr err: {e}")
+
+    # Store document to archive
+    doc = Document(trip_id=trip_id, filename=file.filename or "receipt", content_type=ctype,
+                   data_base64=b64, ocr_data=result, doc_type="receipt")
+    d = doc.model_dump()
+    d["uploaded_at"] = d["uploaded_at"].isoformat()
+    await db.documents.insert_one(d)
+    return {"doc_id": doc.id, **result}
+
+
+# ============ ENHANCED AI SUGGESTIONS ============
+class SuggestRequest(BaseModel):
+    trip_id: str
+    day: Optional[int] = None
+    near_stop_id: Optional[str] = None
+    price_levels: Optional[List[int]] = None  # [1,2] = $ & $$
+    min_rating: Optional[float] = None
+    types: Optional[List[str]] = None  # ['restaurant','attraction']
+    max_radius_m: Optional[int] = 2000
+
+
+@api_router.post("/ai/suggestions")
+async def ai_suggestions(body: SuggestRequest, user: User = Depends(get_current_user)):
+    """Proactive contextual suggestions. Combines AI idea gen + Google Places nearby filtering."""
+    trip = await db.trips.find_one({"id": body.trip_id, "user_id": user.user_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+
+    center_lat = trip.get("destination_lat")
+    center_lng = trip.get("destination_lng")
+    if body.near_stop_id:
+        stop = await db.stops.find_one({"id": body.near_stop_id}, {"_id": 0})
+        if stop and stop.get("lat"):
+            center_lat, center_lng = stop["lat"], stop["lng"]
+
+    if not (center_lat and center_lng) or not GOOGLE_MAPS_API_KEY:
+        return {"suggestions": []}
+
+    vibe = trip.get("vibe", "adventure")
+    # Low budget filter: force price_levels to ≤2 unless user explicitly allows
+    if vibe == "budget" and not body.price_levels:
+        body.price_levels = [1, 2]
+
+    # Map types → Google text queries
+    type_queries = body.types or (["restaurant"] if vibe == "relax" else ["tourist attraction", "restaurant"])
+    suggestions = []
+    headers = {
+        "Content-Type": "application/json",
+        "X-Goog-Api-Key": GOOGLE_MAPS_API_KEY,
+        "X-Goog-FieldMask": "places.id,places.displayName,places.formattedAddress,places.location,places.types,places.primaryType,places.rating,places.userRatingCount,places.priceLevel,places.photos,places.editorialSummary",
+    }
+
+    async with httpx.AsyncClient(timeout=12) as http:
+        for q in type_queries:
+            gbody = {
+                "textQuery": q,
+                "maxResultCount": 8,
+                "locationBias": {
+                    "circle": {
+                        "center": {"latitude": center_lat, "longitude": center_lng},
+                        "radius": float(body.max_radius_m or 2000),
+                    }
+                },
+            }
+            try:
+                r = await http.post("https://places.googleapis.com/v1/places:searchText", json=gbody, headers=headers)
+                if r.status_code != 200:
+                    continue
+                for p in r.json().get("places", []):
+                    rating = p.get("rating")
+                    price_level_raw = p.get("priceLevel")  # "PRICE_LEVEL_MODERATE" etc
+                    price_num = _map_price_level(price_level_raw)
+                    if body.min_rating and (rating or 0) < body.min_rating:
+                        continue
+                    if body.price_levels and price_num and price_num not in body.price_levels:
+                        continue
+                    loc = p.get("location", {})
+                    photos = p.get("photos") or []
+                    photo_ref = photos[0].get("name") if photos else None
+                    suggestions.append({
+                        "place_id": p.get("id"),
+                        "name": (p.get("displayName") or {}).get("text"),
+                        "address": p.get("formattedAddress"),
+                        "type": p.get("primaryType"),
+                        "rating": rating,
+                        "user_ratings_total": p.get("userRatingCount"),
+                        "price_level": price_num,
+                        "photo_ref": photo_ref,
+                        "lat": loc.get("latitude"),
+                        "lng": loc.get("longitude"),
+                        "reason": (p.get("editorialSummary") or {}).get("text") or f"Consigliato: {q}",
+                        "distance_m": int(haversine_km(center_lat, center_lng, loc.get("latitude"), loc.get("longitude")) * 1000) if loc.get("latitude") else None,
+                    })
+            except Exception as e:
+                logging.warning(f"suggest err: {e}")
+
+    # Dedup + rank by (rating desc, distance asc)
+    seen = set()
+    out = []
+    for s in suggestions:
+        k = s["place_id"]
+        if not k or k in seen:
+            continue
+        seen.add(k)
+        out.append(s)
+    out.sort(key=lambda s: (-(s.get("rating") or 0), s.get("distance_m") or 9999))
+    return {"suggestions": out[:9]}
+
+
+def _map_price_level(level: Optional[str]) -> Optional[int]:
+    if not level:
+        return None
+    mp = {
+        "PRICE_LEVEL_FREE": 1,
+        "PRICE_LEVEL_INEXPENSIVE": 1,
+        "PRICE_LEVEL_MODERATE": 2,
+        "PRICE_LEVEL_EXPENSIVE": 3,
+        "PRICE_LEVEL_VERY_EXPENSIVE": 4,
+    }
+    return mp.get(level)
+
+
+# ============ DAILY RECAP ============
+@api_router.get("/trips/{trip_id}/recap/{day}")
+async def daily_recap(trip_id: str, day: int, user: User = Depends(get_current_user)):
+    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    stops = await db.stops.find({"trip_id": trip_id, "day": day}, {"_id": 0}).sort("order", 1).to_list(500)
+    photos = await db.stop_photos.find({"trip_id": trip_id, "stop_id": {"$in": [s["id"] for s in stops]}}, {"_id": 0, "data_base64": 0}).to_list(500)
+    exps = await db.expenses.find({"trip_id": trip_id, "day": day}, {"_id": 0}).to_list(500)
+    total_day = round(sum((e.get("amount_base") or 0) for e in exps), 2)
+    completed = sum(1 for s in stops if s.get("checked_in"))
+    return {
+        "day": day,
+        "trip_title": trip["title"],
+        "destination": trip["destination"],
+        "stops": stops,
+        "photos": photos,
+        "expenses_total": total_day,
+        "currency": trip.get("base_currency", "EUR"),
+        "completion": {"completed": completed, "total": len(stops)},
+    }
 
 
 # ============ HEALTH ============

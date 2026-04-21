@@ -6,8 +6,9 @@ import { api, API } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
-import { AlertTriangle, ExternalLink, GripVertical, Plus, Sparkles, Trash2, Wand2, MapPin, Clock, Star } from "lucide-react";
+import { AlertTriangle, ExternalLink, GripVertical, Plus, Sparkles, Trash2, Wand2, MapPin, Clock, Star, Check, Hourglass } from "lucide-react";
 import StopDetailDrawer from "@/components/StopDetailDrawer";
+import ContextualSuggest from "@/components/ContextualSuggest";
 
 const VIBES_BADGES = { adventure: "Avventura", relax: "Relax", budget: "Low Budget", luxury: "Lusso" };
 
@@ -32,6 +33,7 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
   const [selected, setSelected] = useState(null);
   const [aiSuggestions, setAiSuggestions] = useState(null);
   const [loadingAi, setLoadingAi] = useState(false);
+  const [suggestFor, setSuggestFor] = useState(null); // stop id for inline contextual suggest
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
@@ -95,6 +97,28 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
       toast.success("Tappa aggiunta");
       reload();
     } catch { toast.error("Impossibile aggiungere"); }
+  };
+
+  const toggleCheckin = async (stop) => {
+    try {
+      if (stop.checked_in) {
+        await api.post(`/stops/${stop.id}/uncheckin`);
+        toast.success("Check-in annullato");
+      } else {
+        // geolocation (non-blocking)
+        let coords = {};
+        try {
+          const pos = await new Promise((res, rej) => navigator.geolocation?.getCurrentPosition(res, rej, { timeout: 4000 }));
+          coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        } catch {}
+        const r = await api.post(`/stops/${stop.id}/checkin`, coords);
+        toast.success("Check-in effettuato");
+        const nb = r.data?.new_badges || [];
+        nb.forEach(b => toast.success(`Trofeo sbloccato: ${b.name}`, { description: b.description }));
+        setSuggestFor(stop.id);
+      }
+      reload();
+    } catch { toast.error("Errore check-in"); }
   };
 
   const handleDragEnd = async (e) => {
@@ -218,14 +242,30 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
             <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
               <SortableContext items={dayStops.map(s => s.id)} strategy={verticalListSortingStrategy}>
                 {dayStops.map((s, idx) => (
-                  <SortableStop
-                    key={s.id}
-                    stop={s}
-                    index={idx}
-                    next={dayStops[idx + 1]}
-                    transport={trip.preferred_transport}
-                    onOpen={() => setSelected(s)}
-                  />
+                  <React.Fragment key={s.id}>
+                    <SortableStop
+                      stop={s}
+                      index={idx}
+                      next={dayStops[idx + 1]}
+                      transport={trip.preferred_transport}
+                      trip={trip}
+                      onOpen={() => setSelected(s)}
+                      onToggleCheckin={() => toggleCheckin(s)}
+                      onToggleSuggest={() => setSuggestFor(suggestFor === s.id ? null : s.id)}
+                      suggestOpen={suggestFor === s.id}
+                    />
+                    {suggestFor === s.id && s.checked_in && (
+                      <div className="ml-12 my-3" data-testid={`suggest-inline-${s.id}`}>
+                        <ContextualSuggest
+                          trip={trip}
+                          nearStopId={s.id}
+                          day={activeDay}
+                          onAdded={() => { setSuggestFor(null); reload(); }}
+                          onClose={() => setSuggestFor(null)}
+                        />
+                      </div>
+                    )}
+                  </React.Fragment>
                 ))}
               </SortableContext>
             </DndContext>
@@ -324,7 +364,7 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
   );
 }
 
-function SortableStop({ stop, index, next, transport, onOpen }) {
+function SortableStop({ stop, index, next, transport, trip, onOpen, onToggleCheckin, onToggleSuggest, suggestOpen }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: stop.id });
   const [travel, setTravel] = React.useState(null);
 
@@ -351,7 +391,7 @@ function SortableStop({ stop, index, next, transport, onOpen }) {
     ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(stop.name || "")}&query_place_id=${stop.place_id}`
     : stop.address
       ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(stop.address)}`
-      : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent((stop.name || "") + " " + trip.destination)}`;
+      : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent((stop.name || "") + " " + (trip?.destination || ""))}`;
 
   const travelToNext = stop.lat && next?.lat
     ? `https://www.google.com/maps/dir/?api=1&origin=${stop.lat},${stop.lng}&destination=${next.lat},${next.lng}`
@@ -362,22 +402,38 @@ function SortableStop({ stop, index, next, transport, onOpen }) {
 
   return (
     <div ref={setNodeRef} style={style} className="group" data-testid={`stop-row-${stop.id}`}>
-      <div className="flex items-center gap-3 py-4 px-3 sm:px-4 rounded-2xl hover:bg-secondary/50 transition">
+      <div className={`flex items-center gap-3 py-4 px-3 sm:px-4 rounded-2xl transition ${stop.checked_in ? "bg-[var(--sage)]/10" : "hover:bg-secondary/50"}`}>
         <button className="drag-handle text-muted-foreground hover:text-foreground" {...attributes} {...listeners} aria-label="Drag" data-testid={`stop-drag-${stop.id}`}>
           <GripVertical size={18} />
         </button>
-        <div className="flex-shrink-0 w-10 h-10 rounded-full bg-[var(--terracotta)] text-white flex items-center justify-center font-mono">
-          {index + 1}
-        </div>
+        <button
+          onClick={(e) => { e.stopPropagation(); onToggleCheckin(); }}
+          className={`flex-shrink-0 w-10 h-10 rounded-full flex items-center justify-center font-mono transition ${stop.checked_in ? "bg-[var(--sage)] text-white" : "bg-[var(--terracotta)] text-white hover:bg-[#C46B4D]"}`}
+          title={stop.checked_in ? "Check-in effettuato · clicca per annullare" : "Fai check-in"}
+          data-testid={`stop-checkin-${stop.id}`}
+        >
+          {stop.checked_in ? <Check size={16} /> : index + 1}
+        </button>
         <button onClick={onOpen} className="flex-1 text-left min-w-0" data-testid={`stop-open-${stop.id}`}>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground font-mono">
-            {stop.time && (<><Clock size={12} /> {stop.time}</>)}
+          <div className="flex items-center gap-2 text-xs text-muted-foreground font-mono flex-wrap">
+            {stop.time && (<span className="flex items-center gap-1"><Clock size={12} /> {stop.time}</span>)}
+            {stop.duration_min ? (<span className="flex items-center gap-1"><Hourglass size={11} /> {stop.duration_min}m</span>) : null}
             <span className="label-caps">{stop.type}</span>
             {stop.rating && (<span className="flex items-center gap-1 text-amber-600"><Star size={12} className="fill-current" /> {stop.rating.toFixed(1)}</span>)}
+            {stop.checked_in && <span className="text-[var(--sage)] font-semibold uppercase tracking-wider">✓ Visitata</span>}
           </div>
           <div className="font-display text-lg sm:text-xl truncate">{stop.name}</div>
           {stop.address && <div className="text-xs text-muted-foreground truncate flex items-center gap-1"><MapPin size={10} /> {stop.address}</div>}
         </button>
+        {stop.checked_in && (
+          <button
+            onClick={(e) => { e.stopPropagation(); onToggleSuggest(); }}
+            className={`hidden sm:flex items-center gap-1 text-xs px-3 h-8 rounded-full border transition ${suggestOpen ? "bg-[var(--terracotta)] text-white border-[var(--terracotta)]" : "bg-background border-border hover:border-[var(--terracotta)]/60 text-muted-foreground hover:text-foreground"}`}
+            data-testid={`stop-suggest-btn-${stop.id}`}
+          >
+            <Sparkles size={11} /> {suggestOpen ? "Chiudi" : "Cosa fare ora?"}
+          </button>
+        )}
       </div>
       {next && (
         <div className="ml-12 pl-4 border-l-2 border-dashed border-border py-2 text-xs text-muted-foreground flex flex-wrap gap-3 items-center">

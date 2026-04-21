@@ -10,6 +10,7 @@ import ItineraryView from "@/components/ItineraryView";
 import MapRecap from "@/components/MapRecap";
 import WeatherCard from "@/components/WeatherCard";
 import DocumentArchive from "@/components/DocumentArchive";
+import ExpenseTab from "@/components/ExpenseTab";
 import { API } from "@/lib/api";
 
 export default function TripHome() {
@@ -105,6 +106,7 @@ export default function TripHome() {
             <TabsList className="glass-nav rounded-full p-1 h-12" data-testid="trip-tabs">
               <TabsTrigger value="itinerary" className="rounded-full px-5 h-10" data-testid="tab-itinerary">Itinerario</TabsTrigger>
               <TabsTrigger value="map" className="rounded-full px-5 h-10" data-testid="tab-map">Mappa</TabsTrigger>
+              <TabsTrigger value="expenses" className="rounded-full px-5 h-10" data-testid="tab-expenses">Spese</TabsTrigger>
               <TabsTrigger value="weather" className="rounded-full px-5 h-10" data-testid="tab-weather">Meteo</TabsTrigger>
               <TabsTrigger value="documents" className="rounded-full px-5 h-10" data-testid="tab-documents">Documenti</TabsTrigger>
             </TabsList>
@@ -118,6 +120,9 @@ export default function TripHome() {
           </TabsContent>
           <TabsContent value="map" className="mt-8">
             <MapRecap trip={trip} stops={stops} />
+          </TabsContent>
+          <TabsContent value="expenses" className="mt-8">
+            <ExpenseTab trip={trip} reloadTrip={loadAll} />
           </TabsContent>
           <TabsContent value="weather" className="mt-8">
             <WeatherCard trip={trip} />
