@@ -425,6 +425,16 @@ function SortableStop({ stop, index, next, transport, trip, onOpen, onToggleChec
           <div className="font-display text-lg sm:text-xl truncate">{stop.name}</div>
           {stop.address && <div className="text-xs text-muted-foreground truncate flex items-center gap-1"><MapPin size={10} /> {stop.address}</div>}
         </button>
+        {!stop.checked_in && (
+          <button
+            onClick={(e) => { e.stopPropagation(); onToggleCheckin(); }}
+            className="hidden sm:flex items-center gap-1 text-xs px-3 h-8 rounded-full bg-[var(--sage)] text-white hover:bg-[#5F7261] transition"
+            title="Segna come completata"
+            data-testid={`stop-complete-btn-${stop.id}`}
+          >
+            <Check size={12} /> Completa
+          </button>
+        )}
         {stop.checked_in && (
           <button
             onClick={(e) => { e.stopPropagation(); onToggleSuggest(); }}

@@ -5,7 +5,7 @@ import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
-import { ArrowLeft, Calendar, Compass, Download, MapPin, Sparkles } from "lucide-react";
+import { ArrowLeft, Calendar, Compass, Download, MapPin, Sparkles, BookOpen } from "lucide-react";
 import ItineraryView from "@/components/ItineraryView";
 import MapRecap from "@/components/MapRecap";
 import WeatherCard from "@/components/WeatherCard";
@@ -63,6 +63,29 @@ export default function TripHome() {
     }
   };
 
+  const exportDiary = async () => {
+    try {
+      toast.message("Generazione del diario in corso…");
+      const r = await api.get(`/trips/${id}/diary`, { responseType: "blob" });
+      const blob = new Blob([r.data], { type: "application/pdf" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${(trip.title || "trip")}_diario.pdf`;
+      a.target = "_blank";
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      }, 200);
+      toast.success("Diario pronto — controlla i download");
+    } catch (e) {
+      console.error("diary error", e);
+      toast.error("Generazione diario fallita");
+    }
+  };
+
   if (loading || !trip) {
     return (
       <div className="min-h-screen bg-background">
@@ -110,9 +133,14 @@ export default function TripHome() {
               <TabsTrigger value="weather" className="rounded-full px-5 h-10" data-testid="tab-weather">Meteo</TabsTrigger>
               <TabsTrigger value="documents" className="rounded-full px-5 h-10" data-testid="tab-documents">Documenti</TabsTrigger>
             </TabsList>
-            <Button onClick={exportPdf} className="rounded-full h-10 bg-white text-foreground hover:bg-white/95 shadow-lg border border-black/5" data-testid="trip-export-btn">
-              <Download size={14} className="mr-2" /> Esporta PDF
-            </Button>
+            <div className="flex gap-2 items-center">
+              <Button onClick={exportDiary} variant="outline" className="rounded-full h-10 border-[var(--terracotta)]/40 text-[var(--terracotta)] hover:bg-[var(--terracotta)]/10" data-testid="trip-diary-btn">
+                <BookOpen size={14} className="mr-2" /> Diario
+              </Button>
+              <Button onClick={exportPdf} className="rounded-full h-10 bg-white text-foreground hover:bg-white/95 shadow-lg border border-black/5" data-testid="trip-export-btn">
+                <Download size={14} className="mr-2" /> Esporta PDF
+              </Button>
+            </div>
           </div>
 
           <TabsContent value="itinerary" className="mt-8">

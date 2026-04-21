@@ -17,7 +17,7 @@ if not BASE_URL:
                 break
 
 # Hardcoded test session seeded via mongosh (see /app/memory/test_credentials.md)
-TEST_SESSION_TOKEN = "test_session_1776718149678"
+TEST_SESSION_TOKEN = "test_session_1776765543270"
 TEST_USER_ID = "test-user-1776718149678"
 
 

@@ -441,25 +441,29 @@ async def reorder_stops(trip_id: str, body: ReorderRequest, user: User = Depends
 
 
 def _add_minutes(hhmm: str, minutes: int) -> str:
-    """Add minutes to 'HH:MM' string, rounded to the nearest 5 minutes."""
+    """Add minutes to 'HH:MM' string, rounded UP to the next 5 minutes
+    (so scheduled times are never understated vs actual travel)."""
     total = parse_hhmm(hhmm)
     if total is None:
         return hhmm
     total += minutes
-    # round to nearest 5 minutes
-    total = round(total / 5) * 5
+    # round UP to next 5 minutes
+    if total % 5 != 0:
+        total = ((total // 5) + 1) * 5
     total %= 24 * 60
     return f"{total // 60:02d}:{total % 60:02d}"
 
 
 @api_router.post("/trips/{trip_id}/stops/recalc-times")
-async def recalc_times(trip_id: str, user: User = Depends(get_current_user)):
+async def recalc_times(trip_id: str, user: User = Depends(get_current_user), buffer_min: int = 5):
     """Recalculate start times of every stop after the first one, per day.
-    Uses: prev_time + prev_duration(default 60m) + Google travel_time(prev→current) rounded to 5-min steps.
+    Uses: prev_time + prev_duration(default 60m) + Google travel_time(prev→current, ceil) + small buffer.
+    Buffer is clamped to 0..10 min (user's rule: "max 10 minutes of slack, pack as tight as possible").
     The first stop of each day keeps its existing time as anchor (or defaults to 09:00 if empty)."""
     trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
     if not trip:
         raise HTTPException(status_code=404, detail="Trip not found")
+    buffer_min = max(0, min(10, int(buffer_min)))
     transport = trip.get("preferred_transport", "walk")
     gmode = GOOGLE_MODES.get(transport, "walking")
     stops = await db.stops.find({"trip_id": trip_id}, {"_id": 0}).sort([("day", 1), ("order", 1)]).to_list(2000)
@@ -494,17 +498,19 @@ async def recalc_times(trip_id: str, user: User = Depends(get_current_user)):
                             },
                         )
                         if r.status_code == 200 and r.json().get("routes"):
-                            travel_min = int(r.json()["routes"][0]["legs"][0]["duration"]["value"] / 60)
+                            travel_sec = r.json()["routes"][0]["legs"][0]["duration"]["value"]
+                            # CEIL seconds to minutes so we never understate
+                            travel_min = (travel_sec + 59) // 60
                     except Exception as e:
                         logging.warning(f"recalc routing err: {e}")
-                new_time = _add_minutes(prev_time, duration + travel_min)
+                new_time = _add_minutes(prev_time, int(duration) + int(travel_min) + buffer_min)
                 updates.append((cur["id"], {"time": new_time}))
                 prev_time = new_time
                 prev = cur
 
     for sid, upd in updates:
         await db.stops.update_one({"id": sid}, {"$set": upd})
-    return {"ok": True, "updated": len(updates)}
+    return {"ok": True, "updated": len(updates), "buffer_min": buffer_min}
 
 
 # ============ NEAREST NEIGHBOR OPTIMIZATION ============
@@ -535,6 +541,7 @@ async def optimize_route(trip_id: str, day: int, user: User = Depends(get_curren
         ordered.append(remaining.pop(0))
     for idx, s in enumerate(ordered):
         await db.stops.update_one({"id": s["id"]}, {"$set": {"order": idx}})
+    await _award_badge(user.user_id, "optimizer", trip_id)
     return {"ok": True, "reordered": [s["id"] for s in ordered]}
 
 
@@ -1385,6 +1392,14 @@ BADGE_DEFINITIONS = [
     {"slug": "photographer", "name": "Fotoreporter", "icon": "Camera", "description": "Hai caricato 10 foto"},
     {"slug": "optimizer", "name": "Ottimizzatore", "icon": "Wand2", "description": "Hai ottimizzato un percorso"},
     {"slug": "planner", "name": "Pianificatore", "icon": "ListChecks", "description": "Hai aggiunto 20 tappe"},
+    # Rare / advanced
+    {"slug": "early_bird", "name": "Mattiniero", "icon": "Sunrise", "description": "Check-in prima delle 08:00"},
+    {"slug": "streaker", "name": "Serie Aperta", "icon": "Flame", "description": "Check-in in 3 giorni consecutivi"},
+    {"slug": "marathon", "name": "Maratoneta", "icon": "Footprints", "description": "5 check-in in una sola giornata"},
+    {"slug": "globetrotter", "name": "Giramondo", "icon": "Globe", "description": "Check-in in 3 viaggi diversi"},
+    {"slug": "chronicler", "name": "Cronista", "icon": "BookOpen", "description": "Foto in tutte le tappe di un viaggio"},
+    {"slug": "social", "name": "Social", "icon": "Users", "description": "Esporta il diario di viaggio"},
+    {"slug": "veteran", "name": "Veterano", "icon": "Award", "description": "5 viaggi completati"},
 ]
 
 
@@ -1408,7 +1423,8 @@ async def _check_award_badges(user_id: str, trip_id: str):
     new_badges = []
     all_stops = await db.stops.find({}, {"_id": 0}).to_list(5000)
     # only user's trips
-    user_trip_ids = [t["id"] for t in await db.trips.find({"user_id": user_id}, {"_id": 0, "id": 1}).to_list(500)]
+    user_trips = await db.trips.find({"user_id": user_id}, {"_id": 0}).to_list(500)
+    user_trip_ids = [t["id"] for t in user_trips]
     user_stops = [s for s in all_stops if s["trip_id"] in user_trip_ids]
     checked = [s for s in user_stops if s.get("checked_in")]
 
@@ -1425,6 +1441,7 @@ async def _check_award_badges(user_id: str, trip_id: str):
         b = await _award_badge(user_id, "night_owl", trip_id); b and new_badges.append(b)
     if len(user_stops) >= 20:
         b = await _award_badge(user_id, "planner", trip_id); b and new_badges.append(b)
+
     # Day complete: all stops in a day are checked
     trip_stops = [s for s in user_stops if s["trip_id"] == trip_id]
     by_day: Dict[int, list] = {}
@@ -1434,13 +1451,79 @@ async def _check_award_badges(user_id: str, trip_id: str):
         if ds and all(x.get("checked_in") for x in ds):
             b = await _award_badge(user_id, "day_complete", trip_id); b and new_badges.append(b)
             break
+
     # Trip complete: all stops of trip checked
     if trip_stops and all(s.get("checked_in") for s in trip_stops):
         b = await _award_badge(user_id, "trip_complete", trip_id); b and new_badges.append(b)
+
     # Photographer
     photo_count = await db.stop_photos.count_documents({"trip_id": {"$in": user_trip_ids}})
     if photo_count >= 10:
         b = await _award_badge(user_id, "photographer", trip_id); b and new_badges.append(b)
+
+    # Early bird: any check-in before 08:00
+    for s in checked:
+        t = s.get("checked_in_at") or ""
+        try:
+            hhmm = t[11:16] if "T" in t else ""
+            if hhmm and hhmm < "08:00":
+                b = await _award_badge(user_id, "early_bird", trip_id); b and new_badges.append(b)
+                break
+        except Exception:
+            pass
+
+    # Marathon: 5+ check-ins in a single day of a trip
+    for day, ds in by_day.items():
+        if sum(1 for x in ds if x.get("checked_in")) >= 5:
+            b = await _award_badge(user_id, "marathon", trip_id); b and new_badges.append(b)
+            break
+
+    # Streaker: check-ins on 3 consecutive calendar dates (across any trip)
+    checkin_dates = set()
+    for s in checked:
+        t = s.get("checked_in_at") or ""
+        if len(t) >= 10:
+            checkin_dates.add(t[:10])
+    if len(checkin_dates) >= 3:
+        sorted_dates = sorted(checkin_dates)
+        from datetime import date as _d
+        run = 1
+        best = 1
+        for i in range(1, len(sorted_dates)):
+            try:
+                a = _d.fromisoformat(sorted_dates[i-1])
+                b_ = _d.fromisoformat(sorted_dates[i])
+                if (b_ - a).days == 1:
+                    run += 1
+                    best = max(best, run)
+                else:
+                    run = 1
+            except Exception:
+                run = 1
+        if best >= 3:
+            b = await _award_badge(user_id, "streaker", trip_id); b and new_badges.append(b)
+
+    # Globetrotter: check-ins in 3 different trips
+    trips_with_checkins = set(s["trip_id"] for s in checked)
+    if len(trips_with_checkins) >= 3:
+        b = await _award_badge(user_id, "globetrotter", trip_id); b and new_badges.append(b)
+
+    # Veteran: 5 fully-completed trips
+    complete_trips = 0
+    for tr in user_trips:
+        st = [s for s in user_stops if s["trip_id"] == tr["id"]]
+        if st and all(x.get("checked_in") for x in st):
+            complete_trips += 1
+    if complete_trips >= 5:
+        b = await _award_badge(user_id, "veteran", trip_id); b and new_badges.append(b)
+
+    # Chronicler: every stop in current trip has ≥1 photo
+    if trip_stops:
+        photos = await db.stop_photos.find({"trip_id": trip_id}, {"_id": 0, "stop_id": 1}).to_list(2000)
+        stops_with_photo = set(p["stop_id"] for p in photos)
+        if all(s["id"] in stops_with_photo for s in trip_stops):
+            b = await _award_badge(user_id, "chronicler", trip_id); b and new_badges.append(b)
+
     return new_badges
 
 
@@ -1829,6 +1912,182 @@ def _map_price_level(level: Optional[str]) -> Optional[int]:
         "PRICE_LEVEL_VERY_EXPENSIVE": 4,
     }
     return mp.get(level)
+
+
+# ============ TRAVEL DIARY PDF ============
+@api_router.get("/trips/{trip_id}/diary")
+async def export_travel_diary(trip_id: str, user: User = Depends(get_current_user)):
+    """Rich 'travel diary' PDF with cover, day-by-day visits (with photos + notes),
+    budget summary and unlocked badges. Celebrates the completed trip."""
+    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    stops = await db.stops.find({"trip_id": trip_id}, {"_id": 0}).sort([("day", 1), ("order", 1)]).to_list(2000)
+    photos = await db.stop_photos.find({"trip_id": trip_id}, {"_id": 0}).to_list(5000)
+    photos_by_stop: Dict[str, list] = {}
+    for p in photos:
+        photos_by_stop.setdefault(p["stop_id"], []).append(p)
+    expenses = await db.expenses.find({"trip_id": trip_id}, {"_id": 0}).to_list(5000)
+    badges = await db.badges.find({"user_id": user.user_id, "trip_id": trip_id}, {"_id": 0}).sort("unlocked_at", 1).to_list(200)
+
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.lib.units import cm
+    from reportlab.lib import colors
+    from reportlab.lib.enums import TA_CENTER
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak, Image as RLImage, KeepTogether
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, topMargin=1.8 * cm, bottomMargin=1.8 * cm,
+                            leftMargin=2 * cm, rightMargin=2 * cm)
+    styles = getSampleStyleSheet()
+    cover_title = ParagraphStyle("ct", parent=styles["Title"], fontSize=44, leading=48,
+                                 textColor=colors.HexColor("#1A1A1A"), alignment=TA_CENTER, spaceAfter=8)
+    cover_sub = ParagraphStyle("cs", parent=styles["Normal"], fontSize=14, leading=18,
+                               textColor=colors.HexColor("#6B5D52"), alignment=TA_CENTER, spaceAfter=4)
+    h1 = ParagraphStyle("h1", parent=styles["Heading1"], fontSize=28, leading=32,
+                        textColor=colors.HexColor("#D87A5B"), spaceBefore=8, spaceAfter=10)
+    h2 = ParagraphStyle("h2", parent=styles["Heading2"], fontSize=16, leading=20,
+                        textColor=colors.HexColor("#1A1A1A"), spaceBefore=6, spaceAfter=4)
+    caption = ParagraphStyle("cap", parent=styles["Normal"], fontSize=9,
+                             textColor=colors.HexColor("#8B7E72"), spaceAfter=4)
+    body = ParagraphStyle("body", parent=styles["BodyText"], fontSize=11, leading=15,
+                          textColor=colors.HexColor("#2A2A2A"))
+
+    elements = []
+
+    # Cover
+    elements.append(Spacer(1, 3 * cm))
+    elements.append(Paragraph("DIARIO DI VIAGGIO", cover_sub))
+    elements.append(Paragraph(trip["title"], cover_title))
+    elements.append(Paragraph(trip.get("destination", ""), cover_sub))
+    dates = f"{trip.get('start_date','?')} → {trip.get('end_date','?')}"
+    elements.append(Paragraph(dates, cover_sub))
+    checked_count = sum(1 for s in stops if s.get("checked_in"))
+    elements.append(Spacer(1, 0.8 * cm))
+    elements.append(Paragraph(
+        f"{checked_count} di {len(stops)} tappe · {len(photos)} foto · {len(badges)} trofei",
+        cover_sub
+    ))
+    elements.append(PageBreak())
+
+    # Day-by-day narrative
+    by_day: Dict[int, list] = {}
+    for s in stops:
+        by_day.setdefault(s["day"], []).append(s)
+
+    for day in sorted(by_day.keys()):
+        day_stops = by_day[day]
+        elements.append(Paragraph(f"Giorno {day}", h1))
+        for s in day_stops:
+            header = f"<b>{s.get('name','')}</b>"
+            if s.get("time"):
+                header = f"<font color='#8B7E72'>{s['time']}</font> &nbsp;·&nbsp; " + header
+            if s.get("checked_in"):
+                header += " &nbsp;<font color='#6E8371'>✓ visitata</font>"
+            elements.append(Paragraph(header, h2))
+            meta_parts = []
+            if s.get("type"):
+                meta_parts.append(str(s["type"]))
+            if s.get("duration_min"):
+                meta_parts.append(f"{s['duration_min']} min")
+            if s.get("rating"):
+                meta_parts.append(f"★ {float(s['rating']):.1f}")
+            if s.get("address"):
+                meta_parts.append(s["address"])
+            if meta_parts:
+                elements.append(Paragraph(" · ".join(meta_parts), caption))
+            if s.get("description"):
+                elements.append(Paragraph(s["description"], body))
+            if s.get("notes"):
+                elements.append(Paragraph(f"<i>{s['notes']}</i>", body))
+
+            # Photos grid (up to 3 per stop)
+            sp = photos_by_stop.get(s["id"]) or []
+            if sp:
+                imgs = []
+                for p in sp[:3]:
+                    try:
+                        raw = base64.b64decode(p.get("data_base64") or "")
+                        if raw:
+                            imgs.append(RLImage(io.BytesIO(raw), width=5.4 * cm, height=4 * cm, kind='proportional'))
+                    except Exception:
+                        pass
+                if imgs:
+                    while len(imgs) < 3:
+                        imgs.append("")
+                    t = Table([imgs], colWidths=[5.8 * cm] * 3)
+                    t.setStyle(TableStyle([
+                        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 2),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 2),
+                        ("TOPPADDING", (0, 0), (-1, -1), 4),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                    ]))
+                    elements.append(t)
+            elements.append(Spacer(1, 0.3 * cm))
+        elements.append(PageBreak())
+
+    # Budget
+    if expenses:
+        elements.append(Paragraph("Budget", h1))
+        total = sum((e.get("amount_base") or 0) for e in expenses)
+        by_cat: Dict[str, float] = {}
+        for e in expenses:
+            by_cat[e.get("category", "other")] = by_cat.get(e.get("category", "other"), 0) + (e.get("amount_base") or 0)
+        cur = trip.get("base_currency", "EUR")
+        budget_tgt = trip.get("budget_target")
+        summary_lines = [f"<b>Totale speso:</b> {total:.2f} {cur}"]
+        if budget_tgt:
+            pct = int((total / budget_tgt) * 100) if budget_tgt else 0
+            summary_lines.append(f"<b>Budget target:</b> {budget_tgt:.2f} {cur} ({pct}% utilizzato)")
+        elements.append(Paragraph("<br/>".join(summary_lines), body))
+        elements.append(Spacer(1, 0.3 * cm))
+        cat_rows = [["Categoria", "Importo"]]
+        CAT_LABEL = {"food": "Cibo", "lodging": "Alloggio", "transport": "Trasporti",
+                     "attractions": "Attrazioni", "shopping": "Shopping", "other": "Altro"}
+        for c, amt in sorted(by_cat.items(), key=lambda x: -x[1]):
+            cat_rows.append([CAT_LABEL.get(c, c), f"{amt:.2f} {cur}"])
+        ct = Table(cat_rows, colWidths=[6 * cm, 4 * cm])
+        ct.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#F0EFEA")),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#E5E4DF")),
+            ("FONTSIZE", (0, 0), (-1, -1), 10),
+            ("PADDING", (0, 0), (-1, -1), 5),
+        ]))
+        elements.append(ct)
+        elements.append(Spacer(1, 0.5 * cm))
+
+    # Badges
+    if badges:
+        elements.append(Paragraph("Trofei sbloccati", h1))
+        for b in badges:
+            date_str = (b.get("unlocked_at") or "")[:10]
+            elements.append(Paragraph(
+                f"<b>{b.get('name','')}</b> &nbsp;<font color='#8B7E72'>· {date_str}</font><br/>"
+                f"<font size='9' color='#8B7E72'>{b.get('description','')}</font>",
+                body
+            ))
+            elements.append(Spacer(1, 0.15 * cm))
+
+    elements.append(Spacer(1, 1 * cm))
+    elements.append(Paragraph(
+        "<font size='9' color='#8B7E72'>Generato da Voyager · Smart Travel Planner</font>",
+        caption
+    ))
+
+    doc.build(elements)
+    buf.seek(0)
+    # Award 'social' badge for exporting diary
+    try:
+        await _award_badge(user.user_id, "social", trip_id)
+    except Exception:
+        pass
+    fname = (trip.get("title") or "diary").replace(" ", "_")
+    return StreamingResponse(buf, media_type="application/pdf", headers={
+        "Content-Disposition": f'attachment; filename="{fname}_diary.pdf"'
+    })
 
 
 # ============ DAILY RECAP ============

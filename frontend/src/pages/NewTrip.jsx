@@ -25,6 +25,8 @@ const TRANSPORTS = [
   { id: "plane", label: "Aereo" },
 ];
 
+const CURRENCIES = ["EUR", "USD", "GBP", "CHF", "JPY", "CAD", "AUD"];
+
 export default function NewTrip() {
   const nav = useNavigate();
   const [step, setStep] = useState(1);
@@ -38,6 +40,8 @@ export default function NewTrip() {
     vibe: "adventure",
     preferred_transport: "walk",
     cover_image: "",
+    base_currency: "EUR",
+    budget_target: "",
   });
   const [destSuggestions, setDestSuggestions] = useState([]);
   const [saving, setSaving] = useState(false);
@@ -62,6 +66,7 @@ export default function NewTrip() {
     try {
       const r = await api.post("/trips", {
         ...form,
+        budget_target: form.budget_target ? parseFloat(form.budget_target) : null,
         cover_image: form.cover_image || VIBES.find(v => v.id === form.vibe)?.img,
       });
       toast.success("Viaggio creato");
@@ -169,6 +174,32 @@ export default function NewTrip() {
                   {TRANSPORTS.map(t => (<SelectItem key={t.id} value={t.id}>{t.label}</SelectItem>))}
                 </SelectContent>
               </Select>
+            </div>
+            <div className="grid sm:grid-cols-[1fr_160px] gap-4">
+              <div>
+                <Label className="label-caps">Budget target (opzionale)</Label>
+                <Input
+                  type="number"
+                  min="0"
+                  step="10"
+                  placeholder="es. 800"
+                  className="mt-2 h-12 rounded-xl"
+                  value={form.budget_target}
+                  onChange={e => setForm({ ...form, budget_target: e.target.value })}
+                  data-testid="trip-budget-input"
+                />
+              </div>
+              <div>
+                <Label className="label-caps">Valuta base</Label>
+                <Select value={form.base_currency} onValueChange={v => setForm({ ...form, base_currency: v })}>
+                  <SelectTrigger className="mt-2 h-12 rounded-xl" data-testid="trip-currency-select">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {CURRENCIES.map(c => (<SelectItem key={c} value={c}>{c}</SelectItem>))}
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
             <div className="flex justify-between pt-4">
               <Button variant="outline" onClick={() => setStep(1)} className="rounded-full h-11 px-6">Indietro</Button>
