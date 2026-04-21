@@ -42,21 +42,35 @@ Build a **Smart Travel Planner** (Italian spec) that manages multiple itinerarie
 - [x] PDF export via reportlab
 - [x] Premium UI: Fraunces display serif + Geist body + JetBrains Mono, terracotta/ocean/sand palette, glassmorphism
 - [x] Testing: 30/30 backend tests passing (pytest)
+- [x] **Italian localization** of the full UI
+- [x] **Google Maps Platform** (Places Text Search, Details, Directions w/ transit, Photos) with user-provided API key
+- [x] Ripple-effect time recalculation on drag-drop (uses duration_min + Google travel time)
+- [x] 5-minute `step` on all time pickers, Shadcn AlertDialog confirmations for destructive actions
+- [x] PDF export polished (uses inline images, proper spacing)
+
+## Implemented (Apr 2026 – Check-in / Badges / Budget / Photo Log)
+- [x] Stop Check-in: `POST /api/stops/{id}/checkin` (+ geolocation) / `uncheckin`. UI: inline green ✓ button, "Visitata" label, auto-open of contextual suggestions after check-in.
+- [x] Gamification: 10 Italian badge definitions, auto-awarded on check-in patterns (first checkin, urban_explorer, gourmet, night_owl, day_complete, trip_complete, budget_master, photographer, planner, optimizer). `GET /api/badges`. Navbar trophy button + dropdown opens `BadgesModal`.
+- [x] Contextual AI Suggestions (`POST /api/ai/suggestions`): filters by type / price / rating / radius, geographically centered on the checked-in stop, uses Google Places Nearby + vibe-aware filters (budget vibe forces price ≤ $$). Inline panel under checked-in stops with 1-click "Aggiungi".
+- [x] Budget & Expenses: `GET/POST/PATCH/DELETE /api/expenses`, `GET /api/trips/{id}/budget-summary`. Multi-currency with frankfurter.dev FX conversion to trip `base_currency`. Categories: cibo/alloggio/trasporti/attrazioni/shopping/altro. Pie chart (recharts), by-day totals, budget bar with warn/over states. Dedicated "Spese" tab.
+- [x] Photo Log / Diario Fotografico: `POST /api/stops/{id}/photos` (Pillow resize + JPEG compress), `GET /api/stops/{id}/photos`, `GET /api/photos/{id}/raw`, `DELETE /api/photos/{id}`. UI grid in StopDetailDrawer with camera upload + hover delete.
+- [x] Stop `duration_min` surfaced in itinerary row with hourglass icon
+- [x] Frontend E2E tested 100% (iteration_2.json) — all 9 flows pass
 
 ## Backlog (P0 / P1 / P2)
 - **P0** – none currently blocking; MVP complete end-to-end.
 - **P1**
-  - Frontend e2e testing pass (Playwright via testing_agent)
+  - Travel Diary Generator (PDF finale con foto + route + budget + badge) at trip end
+  - Base-currency + budget_target selectors at trip creation (NewTrip.jsx)
   - Offline PWA / service worker for true offline mode
   - Dark mode toggle (CSS already present)
 - **P2**
-  - Split server.py into routers (auth/trips/ai/ocr)
-  - GridFS for large documents
-  - Swap in Google Places / Mapbox when user provides keys
+  - Refactor `server.py` (>1880 lines) into routers (auth/trips/ai/docs/expenses/photos/badges)
+  - GridFS for large documents / photos
   - Share trip via public URL / invite collaborators
-  - Real Google rating via Places API (optional key)
-  - Budget tracking + receipts OCR
   - Itinerary templates marketplace
+  - Expand gamification logic (social badges, streak, rare badges)
+  - Re-enable Receipt OCR (currently disabled per user request Apr 2026)
 
 ## API Surface (selected)
 - `POST /api/auth/session`, `GET /api/auth/me`, `POST /api/auth/logout`

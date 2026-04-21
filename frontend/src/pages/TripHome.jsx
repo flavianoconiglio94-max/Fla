@@ -80,8 +80,8 @@ export default function TripHome() {
     <div className="min-h-screen bg-background">
       <Navbar />
       {/* Hero */}
-      <div className="relative h-[42vh] min-h-[320px] w-full overflow-hidden" data-testid="trip-hero">
-        <img src={trip.cover_image} alt={trip.title} className="absolute inset-0 w-full h-full object-cover" />
+      <div className="relative h-[42vh] min-h-[320px] w-full overflow-hidden bg-muted" data-testid="trip-hero">
+        <img src={trip.cover_image} alt="" onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }} className="absolute inset-0 w-full h-full object-cover" />
         <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-black/10" />
         <div className="relative z-10 h-full max-w-7xl mx-auto px-4 sm:px-6 flex flex-col justify-between py-6 text-white">
           <button onClick={() => nav("/dashboard")} className="self-start flex items-center gap-2 text-white/90 hover:text-white label-caps" data-testid="trip-back-btn">
