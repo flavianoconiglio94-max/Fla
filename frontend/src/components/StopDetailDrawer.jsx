@@ -210,19 +210,20 @@ export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <Label className="label-caps">Orario</Label>
-              <Input type="time" value={form.time || ""} onChange={e => setForm({ ...form, time: e.target.value })} className="mt-2" data-testid="stop-time-input" />
+              <Input type="time" step="300" value={form.time || ""} onChange={e => setForm({ ...form, time: e.target.value })} className="mt-2 h-10 rounded-xl" data-testid="stop-time-input" />
             </div>
             <div>
               <Label className="label-caps">Durata (min)</Label>
               <Input
                 type="number"
                 min="0"
+                step="5"
                 value={form.duration_min === null || form.duration_min === undefined ? "" : form.duration_min}
                 onChange={e => {
                   const v = e.target.value;
                   setForm({ ...form, duration_min: v === "" ? null : parseInt(v, 10) });
                 }}
-                className="mt-2"
+                className="mt-2 h-10 rounded-xl"
                 data-testid="stop-duration-input"
               />
             </div>

@@ -428,6 +428,73 @@ async def reorder_stops(trip_id: str, body: ReorderRequest, user: User = Depends
     return {"ok": True}
 
 
+def _add_minutes(hhmm: str, minutes: int) -> str:
+    """Add minutes to 'HH:MM' string, rounded to the nearest 5 minutes."""
+    total = parse_hhmm(hhmm)
+    if total is None:
+        return hhmm
+    total += minutes
+    # round to nearest 5 minutes
+    total = round(total / 5) * 5
+    total %= 24 * 60
+    return f"{total // 60:02d}:{total % 60:02d}"
+
+
+@api_router.post("/trips/{trip_id}/stops/recalc-times")
+async def recalc_times(trip_id: str, user: User = Depends(get_current_user)):
+    """Recalculate start times of every stop after the first one, per day.
+    Uses: prev_time + prev_duration(default 60m) + Google travel_time(prev→current) rounded to 5-min steps.
+    The first stop of each day keeps its existing time as anchor (or defaults to 09:00 if empty)."""
+    trip = await db.trips.find_one({"id": trip_id, "user_id": user.user_id}, {"_id": 0})
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    transport = trip.get("preferred_transport", "walk")
+    gmode = GOOGLE_MODES.get(transport, "walking")
+    stops = await db.stops.find({"trip_id": trip_id}, {"_id": 0}).sort([("day", 1), ("order", 1)]).to_list(2000)
+
+    by_day: Dict[int, list] = {}
+    for s in stops:
+        by_day.setdefault(s["day"], []).append(s)
+
+    updates = []
+    async with httpx.AsyncClient(timeout=12) as http:
+        for day, day_stops in by_day.items():
+            if not day_stops:
+                continue
+            anchor = day_stops[0].get("time") or "09:00"
+            # ensure first stop time is set (rounded to 5)
+            if anchor != day_stops[0].get("time"):
+                updates.append((day_stops[0]["id"], {"time": anchor}))
+            prev_time = anchor
+            prev = day_stops[0]
+            for cur in day_stops[1:]:
+                duration = prev.get("duration_min") or 60
+                travel_min = 10  # sensible default when no coords
+                if prev.get("lat") and cur.get("lat") and GOOGLE_MAPS_API_KEY:
+                    try:
+                        r = await http.get(
+                            "https://maps.googleapis.com/maps/api/directions/json",
+                            params={
+                                "origin": f"{prev['lat']},{prev['lng']}",
+                                "destination": f"{cur['lat']},{cur['lng']}",
+                                "mode": gmode,
+                                "key": GOOGLE_MAPS_API_KEY,
+                            },
+                        )
+                        if r.status_code == 200 and r.json().get("routes"):
+                            travel_min = int(r.json()["routes"][0]["legs"][0]["duration"]["value"] / 60)
+                    except Exception as e:
+                        logging.warning(f"recalc routing err: {e}")
+                new_time = _add_minutes(prev_time, duration + travel_min)
+                updates.append((cur["id"], {"time": new_time}))
+                prev_time = new_time
+                prev = cur
+
+    for sid, upd in updates:
+        await db.stops.update_one({"id": sid}, {"$set": upd})
+    return {"ok": True, "updated": len(updates)}
+
+
 # ============ NEAREST NEIGHBOR OPTIMIZATION ============
 def haversine_km(lat1, lng1, lat2, lng2):
     R = 6371

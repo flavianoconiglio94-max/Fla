@@ -66,7 +66,9 @@ export default function MapRecap({ trip, stops }) {
         <p className="label-caps">Percorso · {geo.length} pin</p>
         <div className="space-y-2 max-h-[520px] overflow-y-auto pr-1">
           {geo.map((s, i) => {
-            const url = `https://www.google.com/maps/search/?api=1&query=${s.lat},${s.lng}`;
+            const url = s.place_id
+              ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.name || "")}&query_place_id=${s.place_id}`
+              : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.address || s.name || "")}`;
             return (
               <div key={s.id} className="flex items-start gap-3 p-3 rounded-2xl bg-card border border-border">
                 <div className="w-8 h-8 rounded-full bg-[var(--terracotta)] text-white flex items-center justify-center font-mono text-xs flex-shrink-0">

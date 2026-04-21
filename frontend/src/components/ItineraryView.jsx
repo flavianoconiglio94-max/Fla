@@ -103,11 +103,13 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
     const oldIdx = dayStops.findIndex(s => s.id === active.id);
     const newIdx = dayStops.findIndex(s => s.id === over.id);
     const newOrder = arrayMove(dayStops, oldIdx, newIdx);
-    // optimistic: send reorder
     try {
       await api.post(`/trips/${trip.id}/stops/reorder`, {
         items: newOrder.map((s, idx) => ({ stop_id: s.id, day: activeDay, order: idx })),
       });
+      // Ripple effect: recalculate times based on duration + Google travel time
+      await api.post(`/trips/${trip.id}/stops/recalc-times`);
+      toast.success("Orari aggiornati");
       reload();
     } catch { toast.error("Riordinamento fallito"); }
   };
@@ -115,6 +117,7 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
   const optimize = async () => {
     try {
       await api.post(`/trips/${trip.id}/stops/optimize`, null, { params: { day: activeDay } });
+      await api.post(`/trips/${trip.id}/stops/recalc-times`);
       toast.success("Percorso ottimizzato");
       reload();
     } catch { toast.error("Ottimizzazione fallita"); }
@@ -235,6 +238,7 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
           <div className="grid sm:grid-cols-[120px_1fr_1fr_auto] gap-3 items-start">
             <Input
               type="time"
+              step="300"
               value={addingTime}
               onChange={e => setAddingTime(e.target.value)}
               className="h-11 rounded-xl"

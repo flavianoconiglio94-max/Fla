@@ -43,13 +43,23 @@ export default function TripHome() {
   const exportPdf = async () => {
     try {
       const r = await api.get(`/trips/${id}/export`, { responseType: "blob" });
-      const url = URL.createObjectURL(r.data);
+      const blob = new Blob([r.data], { type: "application/pdf" });
+      const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `${trip.title}.pdf`;
+      a.download = `${trip.title || "trip"}.pdf`;
+      a.target = "_blank";
+      document.body.appendChild(a);
       a.click();
-      URL.revokeObjectURL(url);
-    } catch { toast.error("Export fallito"); }
+      setTimeout(() => {
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      }, 200);
+      toast.success("PDF scaricato");
+    } catch (e) {
+      console.error("PDF export error", e);
+      toast.error("Export fallito");
+    }
   };
 
   if (loading || !trip) {
@@ -98,7 +108,7 @@ export default function TripHome() {
               <TabsTrigger value="weather" className="rounded-full px-5 h-10" data-testid="tab-weather">Meteo</TabsTrigger>
               <TabsTrigger value="documents" className="rounded-full px-5 h-10" data-testid="tab-documents">Documenti</TabsTrigger>
             </TabsList>
-            <Button variant="outline" onClick={exportPdf} className="rounded-full h-10" data-testid="trip-export-btn">
+            <Button onClick={exportPdf} className="rounded-full h-10 bg-white text-foreground hover:bg-white/95 shadow-lg border border-black/5" data-testid="trip-export-btn">
               <Download size={14} className="mr-2" /> Esporta PDF
             </Button>
           </div>
