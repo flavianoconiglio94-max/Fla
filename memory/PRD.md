@@ -66,19 +66,34 @@ Build a **Smart Travel Planner** (Italian spec) that manages multiple itinerarie
 - [x] Optimizer badge awarded on `POST /trips/{id}/stops/optimize`; Social badge awarded on diary export
 - [x] Iteration 3 tests: backend 6/6 + frontend 5/5 = 100% pass
 
+## Implemented (Apr 2026 – Collaboration / Trophies Dashboard / Progress / Buffer)
+- [x] **Trip Collaboration** (owner + collaborators model):
+  - Trip has `collaborator_user_ids: List[str]` and `invite_tokens: List[dict]`.
+  - New endpoints: `POST /trips/{id}/invites` (owner generates token + optional email), `POST /trips/{id}/accept-invite?token=X`, `GET /trips/{id}/collaborators`, `DELETE /trips/{id}/collaborators/{uid}`, `DELETE /trips/{id}/invites/{token}`, `POST /trips/{id}/leave`.
+  - Access control: 31 `find_one` calls bulk-rewritten via helper `_get_accessible_trip(trip_id, user_id)` that matches `user_id == owner OR user_id IN collaborator_user_ids`. Owner-only for delete, invite, remove, revoke.
+  - Dashboard `/trips` now returns shared-with-me too. Dashboard cards show "Condiviso" badge.
+  - `/trip/:id/join?token=X` page: auto-accepts for logged-in invitee.
+- [x] **SendGrid email invites**: `_send_invite_email()` uses `SENDGRID_API_KEY` + `SENDER_EMAIL` if configured. Best-effort — if key missing, `email_sent: false` is returned and the owner can still share the link manually. Italian HTML email template.
+- [x] **Expenses stamped with author** (`added_by_user_id` + `added_by_name`) — visible in the expense row.
+- [x] **Trophies Dashboard page** `/trofei`: badges grouped by trip (with date), locked badges section, total count "X di Y sbloccati". Navbar dropdown link "La mia vetrina".
+- [x] **Sticky Trip Progress widget** (`TripProgress.jsx`): shown under hero with tappe done/total + animated bar + trofei count (clickable → modal) + budget total/target.
+- [x] **Buffer slider** 0-10 min in ItineraryView controls (persisted in `localStorage`), passed as `buffer_min` query param to recalc-times. Clamped server-side.
+- [x] **Badges enrichment**: `/api/badges` returns `trip_title` + `trip_destination` per badge.
+- [x] Iteration 4 tests: backend 21/21 + frontend 8/8 = 100% pass
+
 ## Backlog (P0 / P1 / P2)
-- **P0** – none currently blocking; MVP complete end-to-end.
+- **P0** – none currently blocking.
 - **P1**
-  - Travel Diary Generator (PDF finale con foto + route + budget + badge) at trip end
-  - Base-currency + budget_target selectors at trip creation (NewTrip.jsx)
-  - Offline PWA / service worker for true offline mode
+  - SendGrid production setup: user must add `SENDGRID_API_KEY` + `SENDER_EMAIL` to `backend/.env` for real email sending (currently graceful fallback returns link only).
+  - Activity timeline of collaborators (who did what & when)
+  - Push notifications when collaborator adds/edits a stop
+  - Offline PWA / service worker
   - Dark mode toggle (CSS already present)
 - **P2**
-  - Refactor `server.py` (>1880 lines) into routers (auth/trips/ai/docs/expenses/photos/badges)
+  - Refactor `server.py` (>2300 lines) into routers (auth/trips/ai/docs/expenses/photos/badges/collab)
   - GridFS for large documents / photos
-  - Share trip via public URL / invite collaborators
+  - Public read-only trip link (share without invite/join)
   - Itinerary templates marketplace
-  - Expand gamification logic (social badges, streak, rare badges)
   - Re-enable Receipt OCR (currently disabled per user request Apr 2026)
 
 ## API Surface (selected)
