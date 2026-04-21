@@ -11,6 +11,17 @@ import StopDetailDrawer from "@/components/StopDetailDrawer";
 
 const VIBES_BADGES = { adventure: "Avventura", relax: "Relax", budget: "Low Budget", luxury: "Lusso" };
 
+/** Map Google Place primaryType → our enum type */
+function inferType(category) {
+  if (!category) return "attraction";
+  const c = String(category).toLowerCase();
+  if (c.includes("restaurant") || c.includes("food") || c.includes("cafe") || c.includes("bakery") || c.includes("meal")) return "restaurant";
+  if (c.includes("bar") || c.includes("pub") || c.includes("night")) return "bar";
+  if (c.includes("lodging") || c.includes("hotel") || c.includes("hostel") || c.includes("motel") || c.includes("inn")) return "hotel";
+  if (c.includes("transit") || c.includes("airport") || c.includes("station") || c.includes("bus") || c.includes("train")) return "transport";
+  return "attraction";
+}
+
 export default function ItineraryView({ trip, stops, days, conflicts, reload }) {
   const [activeDay, setActiveDay] = useState(days[0] || 1);
   const [addingName, setAddingName] = useState("");
@@ -35,7 +46,7 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
     setAddingPlace(null);
     if (q.length < 3) { setAddingSuggestions([]); return; }
     try {
-      const params = { q: `${q} ${trip.destination}`, limit: 8 };
+      const params = { q, limit: 8 };
       if (trip.destination_lat) { params.lat = trip.destination_lat; params.lng = trip.destination_lng; }
       const r = await api.get("/places/search", { params });
       setAddingSuggestions(r.data.results || []);
@@ -50,25 +61,34 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
   };
 
   const addStop = async () => {
-    if (!addingName.trim()) { toast.error("Enter a name"); return; }
+    if (!addingName.trim()) { toast.error("Inserisci un nome"); return; }
     let place = addingPlace;
-    // If user typed a place query but didn't pick suggestion, attempt geocode
     if (!place && addingPlaceQ.trim().length >= 3) {
       try {
-        const r = await api.get("/places/search", { params: { q: `${addingPlaceQ} ${trip.destination}`, limit: 1 } });
+        const params = { q: addingPlaceQ, limit: 1 };
+        if (trip.destination_lat) { params.lat = trip.destination_lat; params.lng = trip.destination_lng; }
+        const r = await api.get("/places/search", { params });
         place = r.data.results?.[0] || null;
       } catch {}
     }
     try {
+      // If we have place_id, fetch photo from Google via our proxy
+      let photo_url = null;
+      if (place?.photo_ref) {
+        photo_url = `${API}/places/photo?ref=${encodeURIComponent(place.photo_ref)}&maxwidth=800`;
+      }
       await api.post(`/trips/${trip.id}/stops`, {
         trip_id: trip.id,
         day: activeDay,
         time: addingTime || null,
         name: addingName.trim(),
-        type: "attraction",
+        type: inferType(place?.category),
         lat: place?.lat || null,
         lng: place?.lng || null,
-        address: place?.display_name || null,
+        address: place?.address || null,
+        place_id: place?.place_id || null,
+        rating: place?.rating || null,
+        photo_url,
       });
       setAddingName(""); setAddingPlaceQ(""); setAddingPlace(null);
       setAddingTime(""); setAddingSuggestions([]);
@@ -239,20 +259,26 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
                 <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-[var(--sage)] font-mono">✓ fissato</span>
               )}
               {addingSuggestions.length > 0 && (
-                <div className="absolute z-20 left-0 right-0 mt-1 rounded-xl border border-border bg-popover shadow-lg max-h-64 overflow-y-auto">
+                <div className="absolute z-20 left-0 right-0 mt-1 rounded-xl border border-border bg-popover shadow-lg max-h-80 overflow-y-auto">
                   {addingSuggestions.map((p, i) => (
                     <button
                       key={i}
                       type="button"
                       onClick={() => pickPlace(p)}
-                      className="block w-full text-left px-4 py-2 text-sm hover:bg-secondary"
+                      className="block w-full text-left px-4 py-2.5 text-sm hover:bg-secondary border-b border-border last:border-0"
                       data-testid={`add-stop-sugg-${i}`}
                     >
                       <div className="flex items-center gap-2">
                         <span className="font-medium truncate">{p.name}</span>
-                        {p.type && <span className="text-[10px] uppercase tracking-wider text-[var(--terracotta)] bg-[var(--terracotta)]/10 px-1.5 py-0.5 rounded">{p.type}</span>}
+                        {p.type && <span className="text-[10px] uppercase tracking-wider text-[var(--terracotta)] bg-[var(--terracotta)]/10 px-1.5 py-0.5 rounded whitespace-nowrap">{p.type}</span>}
+                        {p.rating && (
+                          <span className="ml-auto flex items-center gap-0.5 text-xs text-amber-600 whitespace-nowrap">
+                            <span className="fill-current">★</span> {p.rating.toFixed(1)}
+                            {p.user_ratings_total && <span className="text-muted-foreground">({p.user_ratings_total > 999 ? `${Math.round(p.user_ratings_total/1000)}k` : p.user_ratings_total})</span>}
+                          </span>
+                        )}
                       </div>
-                      <div className="text-xs text-muted-foreground line-clamp-1">{p.display_name}</div>
+                      <div className="text-xs text-muted-foreground line-clamp-1 mt-0.5">{p.display_name}</div>
                     </button>
                   ))}
                 </div>
@@ -317,8 +343,14 @@ function SortableStop({ stop, index, next, transport, onOpen }) {
     })();
   }, [stop.id, next?.id]);
 
-  const gmapsUrl = stop.lat && next?.lat
-    ? `https://www.google.com/maps/dir/?api=1&origin=${stop.lat},${stop.lng}&destination=${next.lat},${next.lng}&travelmode=transit`
+  const gmapsUrl = stop.place_id
+    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(stop.name || "")}&query_place_id=${stop.place_id}`
+    : stop.address
+      ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(stop.address)}`
+      : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent((stop.name || "") + " " + trip.destination)}`;
+
+  const travelToNext = stop.lat && next?.lat
+    ? `https://www.google.com/maps/dir/?api=1&origin=${stop.lat},${stop.lng}&destination=${next.lat},${next.lng}`
     : null;
 
   const pick = travel?.[transport] || travel?.walk;
@@ -345,19 +377,19 @@ function SortableStop({ stop, index, next, transport, onOpen }) {
       </div>
       {next && (
         <div className="ml-12 pl-4 border-l-2 border-dashed border-border py-2 text-xs text-muted-foreground flex flex-wrap gap-3 items-center">
-          <span className="font-mono">↓ {pickLabel || "—"} in {transport === "walk" ? "piedi" : transport === "bike" ? "bici" : transport === "car" ? "auto" : transport === "moto" ? "moto" : transport}</span>
+          <span className="font-mono">↓ {pickLabel || "—"} in {transport === "walk" ? "piedi" : transport === "bike" ? "bici" : transport === "car" ? "auto" : transport === "moto" ? "moto" : transport === "transit" ? "mezzi" : transport}</span>
           {travel && (
             <div className="flex gap-2 flex-wrap">
-              {["walk","bike","car","moto"].map(m => travel[m] && (
+              {["walk","bike","car","transit"].map(m => travel[m]?.duration_sec && (
                 <span key={m} className="font-mono text-[10px] px-2 py-0.5 rounded-full bg-secondary">
-                  {m === "walk" ? "Piedi" : m === "bike" ? "Bici" : m === "car" ? "Auto" : "Moto"}: {Math.round(travel[m].duration_sec/60)}m
+                  {m === "walk" ? "Piedi" : m === "bike" ? "Bici" : m === "car" ? "Auto" : "Mezzi"}: {Math.round(travel[m].duration_sec/60)}m
                 </span>
               ))}
             </div>
           )}
-          {gmapsUrl && (
-            <a href={gmapsUrl} target="_blank" rel="noreferrer" className="ml-auto flex items-center gap-1 text-[var(--ocean)] hover:underline" data-testid={`stop-gmaps-${stop.id}`}>
-              Mezzi pubblici <ExternalLink size={10} />
+          {travelToNext && (
+            <a href={travelToNext} target="_blank" rel="noreferrer" className="ml-auto flex items-center gap-1 text-[var(--ocean)] hover:underline" data-testid={`stop-gmaps-${stop.id}`}>
+              Apri in Google Maps <ExternalLink size={10} />
             </a>
           )}
         </div>

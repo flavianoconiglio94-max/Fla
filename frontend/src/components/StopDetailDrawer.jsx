@@ -40,7 +40,7 @@ export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
     setPlaceQ(q);
     if (q.length < 3) { setPlaceSugg([]); return; }
     try {
-      const params = { q: `${q} ${trip.destination}`, limit: 8 };
+      const params = { q, limit: 8 };
       if (trip.destination_lat) { params.lat = trip.destination_lat; params.lng = trip.destination_lng; }
       const r = await api.get("/places/search", { params });
       setPlaceSugg(r.data.results || []);
@@ -48,8 +48,16 @@ export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
   };
 
   const pickPlace = (p) => {
-    setForm(f => ({ ...f, lat: p.lat, lng: p.lng, address: p.display_name }));
-    setPlaceQ(p.display_name);
+    const photo_url = p.photo_ref ? `${API}/places/photo?ref=${encodeURIComponent(p.photo_ref)}&maxwidth=800` : form.photo_url;
+    setForm(f => ({
+      ...f,
+      lat: p.lat, lng: p.lng,
+      address: p.address || p.display_name,
+      place_id: p.place_id || null,
+      rating: p.rating || f.rating,
+      photo_url,
+    }));
+    setPlaceQ(p.address || p.display_name);
     setPlaceSugg([]);
   };
 
@@ -65,6 +73,9 @@ export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
         lat: form.lat,
         lng: form.lng,
         address: form.address || null,
+        place_id: form.place_id || null,
+        rating: form.rating || null,
+        photo_url: form.photo_url || null,
       };
       await api.patch(`/stops/${stop.id}`, payload);
       toast.success("Salvato");
@@ -116,9 +127,11 @@ export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
     finally { setLoadingAi(false); }
   };
 
-  const gmapsUrl = stop.address
-    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(stop.address)}`
-    : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent((stop.name || "") + " " + trip.destination)}`;
+  const gmapsUrl = form.place_id
+    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(form.name || "")}&query_place_id=${form.place_id}`
+    : form.address
+      ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(form.address)}`
+      : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent((form.name || "") + " " + trip.destination)}`;
 
   return (
     <Sheet open={true} onOpenChange={(o) => !o && onClose()}>
@@ -174,20 +187,21 @@ export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
               <span className="absolute right-3 top-9 text-xs text-[var(--sage)] font-mono">✓ fissato</span>
             )}
             {placeSugg.length > 0 && (
-              <div className="absolute z-20 left-0 right-0 mt-1 rounded-xl border border-border bg-popover shadow-lg max-h-56 overflow-y-auto">
+              <div className="absolute z-20 left-0 right-0 mt-1 rounded-xl border border-border bg-popover shadow-lg max-h-72 overflow-y-auto">
                 {placeSugg.map((p, i) => (
                   <button
                     key={i}
                     type="button"
                     onClick={() => pickPlace(p)}
-                    className="block w-full text-left px-4 py-2 text-sm hover:bg-secondary"
+                    className="block w-full text-left px-4 py-2 text-sm hover:bg-secondary border-b border-border last:border-0"
                     data-testid={`stop-place-sugg-${i}`}
                   >
                     <div className="flex items-center gap-2">
                       <span className="font-medium truncate">{p.name}</span>
-                      {p.type && <span className="text-[10px] uppercase tracking-wider text-[var(--terracotta)] bg-[var(--terracotta)]/10 px-1.5 py-0.5 rounded">{p.type}</span>}
+                      {p.type && <span className="text-[10px] uppercase tracking-wider text-[var(--terracotta)] bg-[var(--terracotta)]/10 px-1.5 py-0.5 rounded whitespace-nowrap">{p.type}</span>}
+                      {p.rating && <span className="ml-auto text-xs text-amber-600 whitespace-nowrap">★ {p.rating.toFixed(1)}</span>}
                     </div>
-                    <div className="text-xs text-muted-foreground line-clamp-1">{p.display_name}</div>
+                    <div className="text-xs text-muted-foreground line-clamp-1 mt-0.5">{p.display_name}</div>
                   </button>
                 ))}
               </div>

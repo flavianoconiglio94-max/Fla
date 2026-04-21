@@ -26,6 +26,7 @@ client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
 EMERGENT_LLM_KEY = os.environ.get('EMERGENT_LLM_KEY', '')
+GOOGLE_MAPS_API_KEY = os.environ.get('GOOGLE_MAPS_API_KEY', '')
 
 app = FastAPI(title="Smart Travel Planner")
 api_router = APIRouter(prefix="/api")
@@ -53,6 +54,7 @@ class Stop(BaseModel):
     lat: Optional[float] = None
     lng: Optional[float] = None
     address: Optional[str] = None
+    place_id: Optional[str] = None  # Google place_id for accurate Maps linking
     description: Optional[str] = None
     photo_url: Optional[str] = None
     rating: Optional[float] = None
@@ -70,6 +72,7 @@ class StopCreate(BaseModel):
     lat: Optional[float] = None
     lng: Optional[float] = None
     address: Optional[str] = None
+    place_id: Optional[str] = None
     description: Optional[str] = None
     photo_url: Optional[str] = None
     rating: Optional[float] = None
@@ -86,6 +89,7 @@ class StopUpdate(BaseModel):
     lat: Optional[float] = None
     lng: Optional[float] = None
     address: Optional[str] = None
+    place_id: Optional[str] = None
     description: Optional[str] = None
     photo_url: Optional[str] = None
     rating: Optional[float] = None
@@ -262,18 +266,20 @@ async def list_trips(user: User = Depends(get_current_user)):
 @api_router.post("/trips", response_model=Trip)
 async def create_trip(body: TripCreate, user: User = Depends(get_current_user)):
     data = body.model_dump()
-    # Auto-geocode if user didn't pick a suggestion
-    if data.get("destination") and (data.get("destination_lat") is None or data.get("destination_lng") is None):
+    # Auto-geocode if user didn't pick a suggestion (via Google Geocoding)
+    if data.get("destination") and (data.get("destination_lat") is None or data.get("destination_lng") is None) and GOOGLE_MAPS_API_KEY:
         try:
-            async with httpx.AsyncClient(timeout=10, headers={"User-Agent": "SmartTravelPlanner/1.0"}) as http:
+            async with httpx.AsyncClient(timeout=10) as http:
                 r = await http.get(
-                    "https://nominatim.openstreetmap.org/search",
-                    params={"q": data["destination"], "format": "json", "limit": 1},
+                    "https://maps.googleapis.com/maps/api/geocode/json",
+                    params={"address": data["destination"], "key": GOOGLE_MAPS_API_KEY},
                 )
-                if r.status_code == 200 and r.json():
-                    geo = r.json()[0]
-                    data["destination_lat"] = float(geo["lat"])
-                    data["destination_lng"] = float(geo["lon"])
+                if r.status_code == 200:
+                    j = r.json()
+                    if j.get("results"):
+                        loc = j["results"][0]["geometry"]["location"]
+                        data["destination_lat"] = loc["lat"]
+                        data["destination_lng"] = loc["lng"]
         except Exception as e:
             logging.warning(f"geocode trip err: {e}")
     trip = Trip(user_id=user.user_id, **data)
@@ -429,8 +435,14 @@ async def optimize_route(trip_id: str, day: int, user: User = Depends(get_curren
     return {"ok": True, "reordered": [s["id"] for s in ordered]}
 
 
-# ============ ROUTING (OSRM) ============
-OSRM_PROFILES = {"walk": "foot", "bike": "bike", "car": "car", "moto": "car"}
+# ============ ROUTING (Google Directions API with multi-modal) ============
+GOOGLE_MODES = {
+    "walk": "walking",
+    "bike": "bicycling",
+    "car": "driving",
+    "moto": "driving",
+    "transit": "transit",
+}
 
 
 class RouteRequest(BaseModel):
@@ -442,34 +454,50 @@ class RouteRequest(BaseModel):
 
 @api_router.post("/routing/times")
 async def compute_routing_times(body: RouteRequest):
-    """Return multi-modal travel times. Walk/Bike/Car/Moto via OSRM. Transit/Plane = external link."""
+    """Return multi-modal travel times via Google Directions API (walk/bike/car/moto/transit)."""
     results: Dict[str, Any] = {}
-    coords = f"{body.from_lng},{body.from_lat};{body.to_lng},{body.to_lat}"
-    async with httpx.AsyncClient(timeout=10) as http:
-        async def fetch(mode: str, profile: str):
-            url = f"https://router.project-osrm.org/route/v1/{profile}/{coords}?overview=false"
-            try:
-                r = await http.get(url)
+    origin = f"{body.from_lat},{body.from_lng}"
+    dest = f"{body.to_lat},{body.to_lng}"
+
+    async def fetch(mode: str, gmode: str):
+        if not GOOGLE_MAPS_API_KEY:
+            return mode, None
+        url = "https://maps.googleapis.com/maps/api/directions/json"
+        try:
+            async with httpx.AsyncClient(timeout=12) as http:
+                r = await http.get(url, params={
+                    "origin": origin, "destination": dest,
+                    "mode": gmode,
+                    "key": GOOGLE_MAPS_API_KEY,
+                })
                 if r.status_code == 200:
                     d = r.json()
                     if d.get("routes"):
-                        route = d["routes"][0]
+                        leg = d["routes"][0]["legs"][0]
                         return mode, {
-                            "duration_sec": int(route["duration"]),
-                            "distance_m": int(route["distance"]),
+                            "duration_sec": leg["duration"]["value"],
+                            "distance_m": leg["distance"]["value"],
+                            "summary": d["routes"][0].get("summary"),
                         }
-            except Exception as e:
-                logging.warning(f"OSRM error {mode}: {e}")
-            return mode, None
+        except Exception as e:
+            logging.warning(f"google directions err {mode}: {e}")
+        return mode, None
 
-        tasks = [fetch(m, p) for m, p in OSRM_PROFILES.items()]
-        for mode, data in await asyncio.gather(*tasks):
-            results[mode] = data
+    tasks = [fetch(m, g) for m, g in GOOGLE_MODES.items()]
+    for mode, data in await asyncio.gather(*tasks):
+        results[mode] = data
 
     gmaps_base = f"https://www.google.com/maps/dir/?api=1&origin={body.from_lat},{body.from_lng}&destination={body.to_lat},{body.to_lng}"
-    results["transit"] = {"external_url": f"{gmaps_base}&travelmode=transit"}
     results["plane"] = {"external_url": f"{gmaps_base}&travelmode=driving"}
     results["gmaps_url"] = gmaps_base
+    # Add external_url for each mode too
+    for mode in ["walk", "bike", "car", "moto", "transit"]:
+        gmode = GOOGLE_MODES[mode]
+        ext = f"{gmaps_base}&travelmode={gmode}"
+        if results.get(mode):
+            results[mode]["external_url"] = ext
+        else:
+            results[mode] = {"external_url": ext}
     return results
 
 
@@ -488,7 +516,7 @@ async def detect_conflicts(trip_id: str, user: User = Depends(get_current_user))
     if not trip:
         raise HTTPException(status_code=404, detail="Trip not found")
     transport = trip.get("preferred_transport", "walk")
-    profile = OSRM_PROFILES.get(transport, "foot")
+    gmode = GOOGLE_MODES.get(transport, "walking")
     stops = await db.stops.find({"trip_id": trip_id}, {"_id": 0}).sort([("day", 1), ("order", 1)]).to_list(1000)
 
     conflicts = []
@@ -496,7 +524,10 @@ async def detect_conflicts(trip_id: str, user: User = Depends(get_current_user))
     for s in stops:
         by_day.setdefault(s["day"], []).append(s)
 
-    async with httpx.AsyncClient(timeout=10) as http:
+    if not GOOGLE_MAPS_API_KEY:
+        return {"conflicts": []}
+
+    async with httpx.AsyncClient(timeout=12) as http:
         for day, day_stops in by_day.items():
             for i in range(len(day_stops) - 1):
                 a = day_stops[i]
@@ -509,10 +540,17 @@ async def detect_conflicts(trip_id: str, user: User = Depends(get_current_user))
                     continue
                 gap_min = t_b - (t_a + (a.get("duration_min") or 0))
                 try:
-                    url = f"https://router.project-osrm.org/route/v1/{profile}/{a['lng']},{a['lat']};{b['lng']},{b['lat']}?overview=false"
-                    r = await http.get(url)
+                    r = await http.get(
+                        "https://maps.googleapis.com/maps/api/directions/json",
+                        params={
+                            "origin": f"{a['lat']},{a['lng']}",
+                            "destination": f"{b['lat']},{b['lng']}",
+                            "mode": gmode,
+                            "key": GOOGLE_MAPS_API_KEY,
+                        },
+                    )
                     if r.status_code == 200 and r.json().get("routes"):
-                        travel_sec = r.json()["routes"][0]["duration"]
+                        travel_sec = r.json()["routes"][0]["legs"][0]["duration"]["value"]
                         travel_min = int(travel_sec / 60)
                         if travel_min > gap_min:
                             conflicts.append({
@@ -560,77 +598,119 @@ def _photon_to_unified(feat, country_filter=None):
 
 @api_router.get("/places/search")
 async def search_places(q: str, limit: int = 10, lat: Optional[float] = None, lng: Optional[float] = None):
-    """Search POIs + addresses. Merges Photon (fuzzy POI) + Nominatim (precise named-POI).
-    If lat/lng provided, results sorted by proximity and distant results (>80km) filtered out."""
-    async def photon():
-        params = {"q": q, "limit": max(limit * 3, 15)}
-        if lat is not None and lng is not None:
-            params["lat"] = lat
-            params["lon"] = lng
-        try:
-            async with httpx.AsyncClient(timeout=10, headers={"User-Agent": "SmartTravelPlanner/1.0"}) as http:
-                r = await http.get("https://photon.komoot.io/api/", params=params)
-                if r.status_code == 200:
-                    return [x for x in (_photon_to_unified(f) for f in r.json().get("features", [])) if x]
-        except Exception as e:
-            logging.warning(f"photon err: {e}")
-        return []
+    """Search POIs via Google Places API (New) Text Search. Returns place_id + rich data."""
+    if not GOOGLE_MAPS_API_KEY:
+        return {"results": []}
 
-    async def nominatim():
-        # viewbox around lat/lng if provided (about ±0.5° ≈ 55km)
-        params = {"q": q, "format": "json", "limit": max(limit * 2, 10), "addressdetails": 1}
-        if lat is not None and lng is not None:
-            params["viewbox"] = f"{lng - 0.5},{lat + 0.5},{lng + 0.5},{lat - 0.5}"
-            params["bounded"] = 1
-        try:
-            async with httpx.AsyncClient(timeout=10, headers={"User-Agent": "SmartTravelPlanner/1.0"}) as http:
-                r = await http.get("https://nominatim.openstreetmap.org/search", params=params)
-                if r.status_code == 200:
-                    return [
-                        {
-                            "name": (it.get("display_name") or "").split(",")[0],
-                            "display_name": it.get("display_name"),
-                            "lat": float(it["lat"]),
-                            "lng": float(it["lon"]),
-                            "type": it.get("type"),
-                            "address": it.get("display_name"),
-                            "category": it.get("class"),
-                        }
-                        for it in r.json()
-                    ]
-        except Exception as e:
-            logging.warning(f"nominatim err: {e}")
-        return []
+    body = {
+        "textQuery": q,
+        "maxResultCount": min(limit, 20),
+    }
+    if lat is not None and lng is not None:
+        body["locationBias"] = {
+            "circle": {
+                "center": {"latitude": lat, "longitude": lng},
+                "radius": 50000.0,  # 50km
+            }
+        }
 
-    # Run both in parallel
-    p_results, n_results = await asyncio.gather(photon(), nominatim())
+    headers = {
+        "Content-Type": "application/json",
+        "X-Goog-Api-Key": GOOGLE_MAPS_API_KEY,
+        "X-Goog-FieldMask": "places.id,places.displayName,places.formattedAddress,places.location,places.types,places.primaryType,places.rating,places.userRatingCount,places.photos",
+    }
 
-    # Merge, preferring Nominatim for exact-name matches (usually more accurate for POIs)
-    merged = []
-    seen = set()
-    for x in n_results + p_results:  # nominatim first
-        key = (round(x["lat"], 4), round(x["lng"], 4))
-        if key in seen:
-            continue
-        seen.add(key)
-        merged.append(x)
+    try:
+        async with httpx.AsyncClient(timeout=12) as http:
+            r = await http.post("https://places.googleapis.com/v1/places:searchText", json=body, headers=headers)
+            if r.status_code != 200:
+                logging.warning(f"google places err {r.status_code}: {r.text[:200]}")
+                return {"results": []}
+            data = r.json()
+    except Exception as e:
+        logging.warning(f"google places err: {e}")
+        return {"results": []}
 
-    if lat is not None and lng is not None and merged:
-        for x in merged:
-            x["_d"] = haversine_km(lat, lng, x["lat"], x["lng"])
-        near = [x for x in merged if x["_d"] <= 80]
-        merged = near if near else merged
-        # score: exact-name match > category POI > distance
-        ql = q.lower()
-        def score(x):
-            exact = 0 if ql in (x.get("name") or "").lower() else 1
-            is_poi = 0 if x.get("category") in ("amenity", "shop", "tourism", "leisure", "building") else 1
-            return (exact, is_poi, x["_d"])
-        merged.sort(key=score)
-        for x in merged:
-            x.pop("_d", None)
+    results = []
+    for p in data.get("places", []):
+        loc = p.get("location", {})
+        name = (p.get("displayName") or {}).get("text") or p.get("formattedAddress", "")
+        primary = p.get("primaryType") or (p.get("types") or ["point_of_interest"])[0]
+        photos = p.get("photos") or []
+        photo_name = photos[0].get("name") if photos else None
+        results.append({
+            "name": name,
+            "display_name": p.get("formattedAddress") or name,
+            "lat": loc.get("latitude"),
+            "lng": loc.get("longitude"),
+            "type": primary.replace("_", " "),
+            "category": primary,
+            "address": p.get("formattedAddress"),
+            "place_id": p.get("id"),
+            "rating": p.get("rating"),
+            "user_ratings_total": p.get("userRatingCount"),
+            "photo_ref": photo_name,
+        })
 
-    return {"results": merged[:limit]}
+    return {"results": results[:limit]}
+
+
+@api_router.get("/places/details")
+async def place_details(place_id: str):
+    """Get full details for a Google Place by place_id."""
+    if not GOOGLE_MAPS_API_KEY:
+        return {}
+    headers = {
+        "X-Goog-Api-Key": GOOGLE_MAPS_API_KEY,
+        "X-Goog-FieldMask": "id,displayName,formattedAddress,location,types,primaryType,rating,userRatingCount,photos,websiteUri,internationalPhoneNumber,editorialSummary,googleMapsUri,regularOpeningHours",
+    }
+    try:
+        async with httpx.AsyncClient(timeout=10) as http:
+            r = await http.get(f"https://places.googleapis.com/v1/places/{place_id}", headers=headers)
+            if r.status_code != 200:
+                return {}
+            p = r.json()
+    except Exception as e:
+        logging.warning(f"place details err: {e}")
+        return {}
+    loc = p.get("location", {})
+    photos = p.get("photos") or []
+    photo_name = photos[0].get("name") if photos else None
+    return {
+        "place_id": p.get("id"),
+        "name": (p.get("displayName") or {}).get("text"),
+        "address": p.get("formattedAddress"),
+        "lat": loc.get("latitude"),
+        "lng": loc.get("longitude"),
+        "type": p.get("primaryType"),
+        "rating": p.get("rating"),
+        "user_ratings_total": p.get("userRatingCount"),
+        "photo_ref": photo_name,
+        "website": p.get("websiteUri"),
+        "phone": p.get("internationalPhoneNumber"),
+        "editorial_summary": (p.get("editorialSummary") or {}).get("text"),
+        "google_maps_uri": p.get("googleMapsUri"),
+        "opening_hours": (p.get("regularOpeningHours") or {}).get("weekdayDescriptions"),
+    }
+
+
+@api_router.get("/places/photo")
+async def place_photo(ref: str, maxwidth: int = 800):
+    """Proxy a Google Places photo via the photoRef/name."""
+    if not GOOGLE_MAPS_API_KEY:
+        raise HTTPException(status_code=404, detail="no key")
+    url = f"https://places.googleapis.com/v1/{ref}/media"
+    try:
+        async with httpx.AsyncClient(timeout=15, follow_redirects=True) as http:
+            r = await http.get(url, params={"maxWidthPx": maxwidth, "key": GOOGLE_MAPS_API_KEY})
+            if r.status_code != 200:
+                raise HTTPException(status_code=404, detail="photo not found")
+            return StreamingResponse(io.BytesIO(r.content), media_type=r.headers.get("content-type", "image/jpeg"))
+    except HTTPException:
+        raise
+    except Exception as e:
+        logging.warning(f"photo err: {e}")
+        raise HTTPException(status_code=500, detail="photo error")
 
 
 # ============ WIKIPEDIA (description + photo) ============
