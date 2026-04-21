@@ -42,6 +42,27 @@ class User(BaseModel):
     created_at: Optional[datetime] = None
 
 
+STOP_TYPES = {"attraction", "restaurant", "bar", "hotel", "transport", "other"}
+
+
+def _normalize_stop_type(v: Optional[str]) -> str:
+    """Accept Google Places primaryType strings or free-form strings and map to our enum."""
+    if not v:
+        return "attraction"
+    s = str(v).lower().strip()
+    if s in STOP_TYPES:
+        return s
+    if any(k in s for k in ("restaurant", "food", "cafe", "bakery", "meal", "pizzeria", "eatery")):
+        return "restaurant"
+    if any(k in s for k in ("bar", "pub", "night", "club", "winery")):
+        return "bar"
+    if any(k in s for k in ("lodging", "hotel", "hostel", "motel", "inn", "resort", "bed_and_breakfast")):
+        return "hotel"
+    if any(k in s for k in ("transit", "airport", "station", "bus", "train", "subway", "parking")):
+        return "transport"
+    return "attraction"
+
+
 class Stop(BaseModel):
     model_config = ConfigDict(extra="ignore")
     id: str = Field(default_factory=lambda: f"stop_{uuid.uuid4().hex[:12]}")
@@ -50,7 +71,7 @@ class Stop(BaseModel):
     order: int = 0
     time: Optional[str] = None  # "HH:MM"
     name: str
-    type: Literal["attraction", "restaurant", "bar", "hotel", "transport", "other"] = "attraction"
+    type: str = "attraction"
     lat: Optional[float] = None
     lng: Optional[float] = None
     address: Optional[str] = None
@@ -343,6 +364,7 @@ async def create_stop(trip_id: str, body: StopCreate, user: User = Depends(get_c
     next_order = (last[0]["order"] + 1) if last else 0
     data = body.model_dump()
     data["trip_id"] = trip_id
+    data["type"] = _normalize_stop_type(data.get("type"))
     stop = Stop(**data, order=next_order)
     doc = stop.model_dump()
     doc["created_at"] = doc["created_at"].isoformat()
@@ -359,6 +381,8 @@ async def update_stop(stop_id: str, body: StopUpdate, user: User = Depends(get_c
     if not trip:
         raise HTTPException(status_code=403, detail="Forbidden")
     update = {k: v for k, v in body.model_dump().items() if v is not None}
+    if "type" in update:
+        update["type"] = _normalize_stop_type(update["type"])
     if update:
         await db.stops.update_one({"id": stop_id}, {"$set": update})
     doc = await db.stops.find_one({"id": stop_id}, {"_id": 0})
