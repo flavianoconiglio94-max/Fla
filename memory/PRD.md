@@ -57,6 +57,15 @@ Build a **Smart Travel Planner** (Italian spec) that manages multiple itinerarie
 - [x] Stop `duration_min` surfaced in itinerary row with hourglass icon
 - [x] Frontend E2E tested 100% (iteration_2.json) — all 9 flows pass
 
+## Implemented (Apr 2026 – Diary / Tighter scheduling / Badges v2)
+- [x] **NewTrip**: `budget_target` + `base_currency` selectors at trip creation (NewTrip.jsx step 2)
+- [x] **Recalc times v2**: CEIL on Google travel seconds + configurable `buffer_min` param (clamped 0..10, default 5 → "tight but no conflicts"). `_add_minutes` now rounds UP. Post-optimize conflict count = 0.
+- [x] **Travel Diary PDF** (`GET /api/trips/{id}/diary`): cover page + day-by-day narrative with inline stop photos + notes + ratings, budget summary table with category breakdown, list of unlocked badges with timestamps. Uses reportlab + Pillow. Button "Diario" in TripHome.
+- [x] **Gamification v2**: 17 badges total. Added `early_bird` (check-in <08:00), `streaker` (3 consecutive check-in days), `marathon` (5+ check-ins in single day), `globetrotter` (check-ins in 3 different trips), `chronicler` (photo on every stop of a trip), `social` (export diary), `veteran` (5 completed trips).
+- [x] **"Completa tappa" explicit button** alongside numbered circle (ItineraryView SortableStop) — clearer UX than relying on tap-the-circle gesture.
+- [x] Optimizer badge awarded on `POST /trips/{id}/stops/optimize`; Social badge awarded on diary export
+- [x] Iteration 3 tests: backend 6/6 + frontend 5/5 = 100% pass
+
 ## Backlog (P0 / P1 / P2)
 - **P0** – none currently blocking; MVP complete end-to-end.
 - **P1**
