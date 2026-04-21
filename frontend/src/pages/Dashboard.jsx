@@ -4,6 +4,10 @@ import Navbar from "@/components/Navbar";
 import { api } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Calendar, MapPin, Plus, Sparkles, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -18,6 +22,7 @@ const EMPTY = "https://images.pexels.com/photos/18130083/pexels-photo-18130083.j
 export default function Dashboard() {
   const [trips, setTrips] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [toDelete, setToDelete] = useState(null);
   const { user } = useAuth();
   const nav = useNavigate();
 
@@ -35,11 +40,12 @@ export default function Dashboard() {
     }
   };
 
-  const onDelete = async (id) => {
-    if (!window.confirm("Eliminare questo viaggio?")) return;
+  const onDelete = async () => {
+    if (!toDelete) return;
     try {
-      await api.delete(`/trips/${id}`);
+      await api.delete(`/trips/${toDelete.id}`);
       toast.success("Viaggio eliminato");
+      setToDelete(null);
       load();
     } catch { toast.error("Impossibile eliminare"); }
   };
@@ -95,7 +101,7 @@ export default function Dashboard() {
                   <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/0" />
                   <span className="absolute top-3 left-3 label-caps text-white bg-black/30 backdrop-blur px-2 py-1 rounded-full">{t.vibe}</span>
                   <button
-                    onClick={(e) => { e.preventDefault(); e.stopPropagation(); onDelete(t.id); }}
+                    onClick={(e) => { e.preventDefault(); e.stopPropagation(); setToDelete(t); }}
                     className="absolute top-3 right-3 w-8 h-8 rounded-full bg-black/40 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition"
                     data-testid={`trip-delete-${t.id}`}
                   >
@@ -114,6 +120,23 @@ export default function Dashboard() {
           </div>
         )}
       </main>
+
+      <AlertDialog open={!!toDelete} onOpenChange={(o) => !o && setToDelete(null)}>
+        <AlertDialogContent data-testid="trip-delete-dialog">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="font-display text-2xl">Eliminare questo viaggio?</AlertDialogTitle>
+            <AlertDialogDescription>
+              "{toDelete?.title}" e tutte le sue tappe, documenti e dati verranno rimossi. Non puoi annullare questa azione.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Annulla</AlertDialogCancel>
+            <AlertDialogAction onClick={onDelete} className="bg-destructive text-destructive-foreground hover:bg-destructive/90" data-testid="trip-delete-confirm">
+              Elimina
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

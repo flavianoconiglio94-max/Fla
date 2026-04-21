@@ -5,9 +5,13 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
-import { Clock, ExternalLink, Save, Sparkles, Star, Trash2 } from "lucide-react";
+import { ExternalLink, Save, Sparkles, Star, Trash2 } from "lucide-react";
 
 const TYPES = ["attraction", "restaurant", "bar", "hotel", "transport", "other"];
 const TYPE_LABELS = {
@@ -24,6 +28,7 @@ export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
   const [loadingAi, setLoadingAi] = useState(false);
   const [placeQ, setPlaceQ] = useState(stop.address || "");
   const [placeSugg, setPlaceSugg] = useState([]);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
     setForm({ ...stop });
@@ -69,10 +74,10 @@ export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
   };
 
   const del = async () => {
-    if (!window.confirm("Eliminare questa tappa?")) return;
     try {
       await api.delete(`/stops/${stop.id}`);
       toast.success("Eliminato");
+      setConfirmDelete(false);
       reload();
       onClose();
     } catch { toast.error("Eliminazione fallita"); }
@@ -227,10 +232,27 @@ export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
           <Button onClick={save} className="rounded-full bg-foreground text-background flex-1" data-testid="stop-save-btn">
             <Save size={14} className="mr-2" /> Salva
           </Button>
-          <Button onClick={del} variant="outline" className="rounded-full text-destructive border-destructive/30 hover:bg-destructive/10" data-testid="stop-delete-btn">
+          <Button onClick={() => setConfirmDelete(true)} variant="outline" className="rounded-full text-destructive border-destructive/30 hover:bg-destructive/10" data-testid="stop-delete-btn">
             <Trash2 size={14} />
           </Button>
         </div>
+
+        <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
+          <AlertDialogContent data-testid="stop-delete-dialog">
+            <AlertDialogHeader>
+              <AlertDialogTitle className="font-display text-2xl">Eliminare questa tappa?</AlertDialogTitle>
+              <AlertDialogDescription>
+                "{form.name}" verrà rimossa dall'itinerario. Non puoi annullare questa azione.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel data-testid="stop-delete-cancel">Annulla</AlertDialogCancel>
+              <AlertDialogAction onClick={del} className="bg-destructive text-destructive-foreground hover:bg-destructive/90" data-testid="stop-delete-confirm">
+                Elimina
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </SheetContent>
     </Sheet>
   );

@@ -57,7 +57,7 @@ class Stop(BaseModel):
     photo_url: Optional[str] = None
     rating: Optional[float] = None
     notes: Optional[str] = None
-    duration_min: Optional[int] = 60  # time spent at stop
+    duration_min: Optional[int] = None  # time spent at stop (minutes); optional
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
@@ -74,7 +74,7 @@ class StopCreate(BaseModel):
     photo_url: Optional[str] = None
     rating: Optional[float] = None
     notes: Optional[str] = None
-    duration_min: Optional[int] = 60
+    duration_min: Optional[int] = None
 
 
 class StopUpdate(BaseModel):

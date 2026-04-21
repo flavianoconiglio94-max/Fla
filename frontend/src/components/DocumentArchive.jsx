@@ -1,6 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import { api, API } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
 import { FileText, Plane, Hotel, Upload, Plus, Trash2, CheckCircle2 } from "lucide-react";
 
@@ -8,6 +12,7 @@ export default function DocumentArchive({ trip, stops, reload }) {
   const [docs, setDocs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [toDelete, setToDelete] = useState(null);
   const fileRef = useRef(null);
 
   useEffect(() => { load(); }, [trip.id]);
@@ -44,11 +49,12 @@ export default function DocumentArchive({ trip, stops, reload }) {
     } catch { toast.error("Impossibile applicare"); }
   };
 
-  const del = async (id) => {
-    if (!window.confirm("Eliminare il documento?")) return;
+  const del = async () => {
+    if (!toDelete) return;
     try {
-      await api.delete(`/documents/${id}`);
+      await api.delete(`/documents/${toDelete.id}`);
       toast.success("Eliminato");
+      setToDelete(null);
       load();
     } catch { toast.error("Eliminazione fallita"); }
   };
@@ -107,7 +113,7 @@ export default function DocumentArchive({ trip, stops, reload }) {
                       <div className="font-display text-lg truncate max-w-[220px]">{d.filename}</div>
                     </div>
                   </div>
-                  <button onClick={() => del(d.id)} className="text-muted-foreground hover:text-destructive" data-testid={`doc-delete-${d.id}`}>
+                  <button onClick={() => setToDelete(d)} className="text-muted-foreground hover:text-destructive" data-testid={`doc-delete-${d.id}`}>
                     <Trash2 size={14} />
                   </button>
                 </div>
@@ -156,6 +162,23 @@ export default function DocumentArchive({ trip, stops, reload }) {
           })}
         </div>
       )}
+
+      <AlertDialog open={!!toDelete} onOpenChange={(o) => !o && setToDelete(null)}>
+        <AlertDialogContent data-testid="doc-delete-dialog">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="font-display text-2xl">Eliminare il documento?</AlertDialogTitle>
+            <AlertDialogDescription>
+              "{toDelete?.filename}" verrà rimosso dall'archivio. Non puoi annullare questa azione.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Annulla</AlertDialogCancel>
+            <AlertDialogAction onClick={del} className="bg-destructive text-destructive-foreground hover:bg-destructive/90" data-testid="doc-delete-confirm">
+              Elimina
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
