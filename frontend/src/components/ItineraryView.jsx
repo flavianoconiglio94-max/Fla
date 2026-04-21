@@ -35,7 +35,7 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
     setAddingPlace(null);
     if (q.length < 3) { setAddingSuggestions([]); return; }
     try {
-      const params = { q, limit: 8 };
+      const params = { q: `${q} ${trip.destination}`, limit: 8 };
       if (trip.destination_lat) { params.lat = trip.destination_lat; params.lng = trip.destination_lng; }
       const r = await api.get("/places/search", { params });
       setAddingSuggestions(r.data.results || []);

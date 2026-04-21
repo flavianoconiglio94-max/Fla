@@ -35,7 +35,7 @@ export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
     setPlaceQ(q);
     if (q.length < 3) { setPlaceSugg([]); return; }
     try {
-      const params = { q, limit: 8 };
+      const params = { q: `${q} ${trip.destination}`, limit: 8 };
       if (trip.destination_lat) { params.lat = trip.destination_lat; params.lng = trip.destination_lng; }
       const r = await api.get("/places/search", { params });
       setPlaceSugg(r.data.results || []);
@@ -54,7 +54,7 @@ export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
         name: form.name,
         type: form.type,
         time: form.time || null,
-        duration_min: form.duration_min || 60,
+        duration_min: form.duration_min,
         notes: form.notes || null,
         description: form.description || null,
         lat: form.lat,
@@ -111,8 +111,8 @@ export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
     finally { setLoadingAi(false); }
   };
 
-  const gmapsUrl = stop.lat
-    ? `https://www.google.com/maps/search/?api=1&query=${stop.lat},${stop.lng}`
+  const gmapsUrl = stop.address
+    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(stop.address)}`
     : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent((stop.name || "") + " " + trip.destination)}`;
 
   return (
@@ -195,7 +195,17 @@ export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
             </div>
             <div>
               <Label className="label-caps">Durata (min)</Label>
-              <Input type="number" value={form.duration_min || 60} onChange={e => setForm({ ...form, duration_min: parseInt(e.target.value) || 0 })} className="mt-2" data-testid="stop-duration-input" />
+              <Input
+                type="number"
+                min="0"
+                value={form.duration_min === null || form.duration_min === undefined ? "" : form.duration_min}
+                onChange={e => {
+                  const v = e.target.value;
+                  setForm({ ...form, duration_min: v === "" ? null : parseInt(v, 10) });
+                }}
+                className="mt-2"
+                data-testid="stop-duration-input"
+              />
             </div>
           </div>
           <div>

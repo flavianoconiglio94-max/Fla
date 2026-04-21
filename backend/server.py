@@ -560,55 +560,77 @@ def _photon_to_unified(feat, country_filter=None):
 
 @api_router.get("/places/search")
 async def search_places(q: str, limit: int = 10, lat: Optional[float] = None, lng: Optional[float] = None):
-    """Search POIs + addresses. Photon (POI-friendly) first, Nominatim fallback.
-    If lat/lng provided, results are sorted by proximity and distant results (>80km) filtered out."""
-    params = {"q": q, "limit": max(limit * 3, 15)}
-    if lat is not None and lng is not None:
-        params["lat"] = lat
-        params["lon"] = lng
-    try:
-        async with httpx.AsyncClient(timeout=10, headers={"User-Agent": "SmartTravelPlanner/1.0"}) as http:
-            r = await http.get("https://photon.komoot.io/api/", params=params)
-            if r.status_code == 200:
-                feats = r.json().get("features", [])
-                results = [x for x in (_photon_to_unified(f) for f in feats) if x]
-                if lat is not None and lng is not None and results:
-                    for x in results:
-                        x["_d"] = haversine_km(lat, lng, x["lat"], x["lng"])
-                    # Prefer within 80km; keep distant if nothing else
-                    near = [x for x in results if x["_d"] <= 80]
-                    results = near if near else results
-                    results.sort(key=lambda x: x["_d"])
-                    for x in results:
-                        x.pop("_d", None)
-                if results:
-                    return {"results": results[:limit]}
-    except Exception as e:
-        logging.warning(f"photon err: {e}")
+    """Search POIs + addresses. Merges Photon (fuzzy POI) + Nominatim (precise named-POI).
+    If lat/lng provided, results sorted by proximity and distant results (>80km) filtered out."""
+    async def photon():
+        params = {"q": q, "limit": max(limit * 3, 15)}
+        if lat is not None and lng is not None:
+            params["lat"] = lat
+            params["lon"] = lng
+        try:
+            async with httpx.AsyncClient(timeout=10, headers={"User-Agent": "SmartTravelPlanner/1.0"}) as http:
+                r = await http.get("https://photon.komoot.io/api/", params=params)
+                if r.status_code == 200:
+                    return [x for x in (_photon_to_unified(f) for f in r.json().get("features", [])) if x]
+        except Exception as e:
+            logging.warning(f"photon err: {e}")
+        return []
 
-    # Fallback: Nominatim
-    async with httpx.AsyncClient(timeout=10, headers={"User-Agent": "SmartTravelPlanner/1.0"}) as http:
-        r = await http.get(
-            "https://nominatim.openstreetmap.org/search",
-            params={"q": q, "format": "json", "limit": limit, "addressdetails": 1},
-        )
-        if r.status_code != 200:
-            return {"results": []}
-        items = r.json()
-    return {
-        "results": [
-            {
-                "name": it.get("display_name", "").split(",")[0],
-                "display_name": it.get("display_name"),
-                "lat": float(it["lat"]),
-                "lng": float(it["lon"]),
-                "type": it.get("type"),
-                "address": it.get("display_name"),
-                "category": it.get("class"),
-            }
-            for it in items
-        ]
-    }
+    async def nominatim():
+        # viewbox around lat/lng if provided (about ±0.5° ≈ 55km)
+        params = {"q": q, "format": "json", "limit": max(limit * 2, 10), "addressdetails": 1}
+        if lat is not None and lng is not None:
+            params["viewbox"] = f"{lng - 0.5},{lat + 0.5},{lng + 0.5},{lat - 0.5}"
+            params["bounded"] = 1
+        try:
+            async with httpx.AsyncClient(timeout=10, headers={"User-Agent": "SmartTravelPlanner/1.0"}) as http:
+                r = await http.get("https://nominatim.openstreetmap.org/search", params=params)
+                if r.status_code == 200:
+                    return [
+                        {
+                            "name": (it.get("display_name") or "").split(",")[0],
+                            "display_name": it.get("display_name"),
+                            "lat": float(it["lat"]),
+                            "lng": float(it["lon"]),
+                            "type": it.get("type"),
+                            "address": it.get("display_name"),
+                            "category": it.get("class"),
+                        }
+                        for it in r.json()
+                    ]
+        except Exception as e:
+            logging.warning(f"nominatim err: {e}")
+        return []
+
+    # Run both in parallel
+    p_results, n_results = await asyncio.gather(photon(), nominatim())
+
+    # Merge, preferring Nominatim for exact-name matches (usually more accurate for POIs)
+    merged = []
+    seen = set()
+    for x in n_results + p_results:  # nominatim first
+        key = (round(x["lat"], 4), round(x["lng"], 4))
+        if key in seen:
+            continue
+        seen.add(key)
+        merged.append(x)
+
+    if lat is not None and lng is not None and merged:
+        for x in merged:
+            x["_d"] = haversine_km(lat, lng, x["lat"], x["lng"])
+        near = [x for x in merged if x["_d"] <= 80]
+        merged = near if near else merged
+        # score: exact-name match > category POI > distance
+        ql = q.lower()
+        def score(x):
+            exact = 0 if ql in (x.get("name") or "").lower() else 1
+            is_poi = 0 if x.get("category") in ("amenity", "shop", "tourism", "leisure", "building") else 1
+            return (exact, is_poi, x["_d"])
+        merged.sort(key=score)
+        for x in merged:
+            x.pop("_d", None)
+
+    return {"results": merged[:limit]}
 
 
 # ============ WIKIPEDIA (description + photo) ============
