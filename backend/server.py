@@ -1391,17 +1391,82 @@ async def list_documents(trip_id: str, user: User = Depends(get_current_user)):
 
 
 @api_router.get("/documents/{doc_id}/raw")
-async def download_document(doc_id: str, user: User = Depends(get_current_user)):
+async def download_document(doc_id: str, request: Request, token: Optional[str] = None):
+    """Stream the raw document file. Supports auth via cookie/Bearer header
+    OR via ?token=... query param (so plain <a target=_blank> links work without
+    needing JS to inject Authorization headers)."""
+    # manual auth resolution to keep this endpoint friendly to <a> link clicks
+    session_token = (
+        request.cookies.get("session_token")
+        or token
+        or (request.headers.get("Authorization", "").removeprefix("Bearer ").strip() if request.headers.get("Authorization", "").startswith("Bearer ") else None)
+    )
+    if not session_token:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    sess = await db.user_sessions.find_one({"session_token": session_token}, {"_id": 0})
+    if not sess:
+        raise HTTPException(status_code=401, detail="Invalid session")
+    user_data = await db.users.find_one({"user_id": sess["user_id"]}, {"_id": 0})
+    if not user_data:
+        raise HTTPException(status_code=401, detail="User not found")
+    user_id = user_data["user_id"]
+
+    doc = await db.documents.find_one({"id": doc_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Not found")
+    trip = await _get_accessible_trip(doc["trip_id"], user_id)
+    if not trip:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    try:
+        raw = base64.b64decode(doc.get("data_base64") or "")
+    except Exception as e:
+        logging.error(f"doc decode err {doc_id}: {e}")
+        raise HTTPException(status_code=500, detail="Document data corrupted")
+    if not raw:
+        raise HTTPException(status_code=404, detail="Empty document")
+    safe_name = (doc.get("filename") or "document").replace('"', "_").replace("\n", " ")
+    return StreamingResponse(
+        io.BytesIO(raw),
+        media_type=doc.get("content_type") or "application/octet-stream",
+        headers={"Content-Disposition": f'inline; filename="{safe_name}"'},
+    )
+
+
+class DocumentLinkRequest(BaseModel):
+    stop_id: Optional[str] = None  # null to detach
+
+
+@api_router.patch("/documents/{doc_id}")
+async def link_document_to_stop(doc_id: str, body: DocumentLinkRequest, user: User = Depends(get_current_user)):
+    """Link or detach a document from a specific stop."""
     doc = await db.documents.find_one({"id": doc_id}, {"_id": 0})
     if not doc:
         raise HTTPException(status_code=404, detail="Not found")
     trip = await _get_accessible_trip(doc["trip_id"], user.user_id)
     if not trip:
         raise HTTPException(status_code=403, detail="Forbidden")
-    raw = base64.b64decode(doc["data_base64"])
-    return StreamingResponse(io.BytesIO(raw), media_type=doc["content_type"], headers={
-        "Content-Disposition": f'inline; filename="{doc["filename"]}"'
-    })
+    if body.stop_id:
+        stop = await db.stops.find_one({"id": body.stop_id, "trip_id": doc["trip_id"]}, {"_id": 0})
+        if not stop:
+            raise HTTPException(status_code=400, detail="Invalid stop_id for this trip")
+    await db.documents.update_one({"id": doc_id}, {"$set": {"stop_id": body.stop_id}})
+    return {"ok": True}
+
+
+@api_router.get("/stops/{stop_id}/documents")
+async def list_stop_documents(stop_id: str, user: User = Depends(get_current_user)):
+    """All documents linked to a stop. Excludes the heavy data_base64 payload."""
+    stop = await db.stops.find_one({"id": stop_id}, {"_id": 0})
+    if not stop:
+        raise HTTPException(status_code=404, detail="Stop not found")
+    trip = await _get_accessible_trip(stop["trip_id"], user.user_id)
+    if not trip:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    docs = await db.documents.find(
+        {"stop_id": stop_id},
+        {"_id": 0, "data_base64": 0},
+    ).sort("uploaded_at", -1).to_list(200)
+    return docs
 
 
 @api_router.delete("/documents/{doc_id}")

@@ -6,10 +6,12 @@
 
 @import 'leaflet/dist/leaflet.css';
 
-/* Lock horizontal scroll site-wide; allow only vertical scroll. */
+/* Lock horizontal scroll site-wide; allow only vertical scroll.
+   Use 'clip' (not 'hidden') so it doesn't create a new scroll containing block
+   — that would break position:sticky and document.body.scrollHeight. */
 html, body, #root {
   max-width: 100%;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 * { box-sizing: border-box; }
 img, video, canvas { max-width: 100%; height: auto; }

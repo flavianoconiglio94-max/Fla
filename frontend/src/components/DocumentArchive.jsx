@@ -5,8 +5,9 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
-import { FileText, Plane, Hotel, Upload, Plus, Trash2, CheckCircle2 } from "lucide-react";
+import { FileText, Plane, Hotel, Upload, Plus, Trash2, CheckCircle2, MapPin, Link as LinkIcon } from "lucide-react";
 
 export default function DocumentArchive({ trip, stops, reload }) {
   const [docs, setDocs] = useState([]);
@@ -14,6 +15,8 @@ export default function DocumentArchive({ trip, stops, reload }) {
   const [uploading, setUploading] = useState(false);
   const [toDelete, setToDelete] = useState(null);
   const fileRef = useRef(null);
+
+  const sessionToken = (typeof window !== "undefined" && localStorage.getItem("stp_token")) || "";
 
   useEffect(() => { load(); }, [trip.id]);
 
@@ -49,6 +52,14 @@ export default function DocumentArchive({ trip, stops, reload }) {
     } catch { toast.error("Impossibile applicare"); }
   };
 
+  const linkToStop = async (doc, stopId) => {
+    try {
+      await api.patch(`/documents/${doc.id}`, { stop_id: stopId || null });
+      toast.success(stopId ? "Documento collegato alla tappa" : "Collegamento rimosso");
+      load();
+    } catch { toast.error("Impossibile collegare"); }
+  };
+
   const del = async () => {
     if (!toDelete) return;
     try {
@@ -58,6 +69,14 @@ export default function DocumentArchive({ trip, stops, reload }) {
       load();
     } catch { toast.error("Eliminazione fallita"); }
   };
+
+  // Build raw URL with token query param so the browser can open in a new tab without auth header
+  const rawUrl = (id) => {
+    const u = `${API}/documents/${id}/raw`;
+    return sessionToken ? `${u}?token=${encodeURIComponent(sessionToken)}` : u;
+  };
+
+  const stopName = (sid) => stops?.find(s => s.id === sid)?.name;
 
   return (
     <div className="space-y-6" data-testid="document-archive">
@@ -136,19 +155,42 @@ export default function DocumentArchive({ trip, stops, reload }) {
                   <p className="mt-3 text-sm text-muted-foreground">{ocr.summary}</p>
                 )}
 
-                <div className="mt-4 flex gap-2">
+                <div className="mt-4 flex flex-wrap gap-2 items-center">
                   {(type === "flight" || type === "hotel") && !d.stop_id && (
                     <Button size="sm" onClick={() => apply(d)} className="rounded-full bg-foreground text-background" data-testid={`doc-apply-${d.id}`}>
                       <Plus size={12} className="mr-1" /> Aggiungi all'itinerario
                     </Button>
                   )}
+
+                  {/* Stop linker */}
+                  <div className="flex items-center gap-2 min-w-0">
+                    <LinkIcon size={12} className="text-muted-foreground flex-shrink-0" />
+                    <Select
+                      value={d.stop_id || "none"}
+                      onValueChange={(v) => linkToStop(d, v === "none" ? null : v)}
+                    >
+                      <SelectTrigger className="h-8 rounded-full text-xs min-w-[160px]" data-testid={`doc-link-stop-${d.id}`}>
+                        <SelectValue placeholder="Collega a tappa" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none">— Nessuna tappa —</SelectItem>
+                        {(stops || []).map(s => (
+                          <SelectItem key={s.id} value={s.id}>
+                            G{s.day} · {s.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
                   {d.stop_id && (
-                    <span className="inline-flex items-center gap-1 text-xs text-[var(--sage)] font-medium">
-                      <CheckCircle2 size={14} /> Collegato all'itinerario
+                    <span className="inline-flex items-center gap-1 text-xs text-[var(--sage)] font-medium" data-testid={`doc-linked-${d.id}`}>
+                      <CheckCircle2 size={12} /> {stopName(d.stop_id) || "tappa"}
                     </span>
                   )}
+
                   <a
-                    href={`${API}/documents/${d.id}/raw`}
+                    href={rawUrl(d.id)}
                     target="_blank"
                     rel="noreferrer"
                     className="ml-auto text-xs text-muted-foreground hover:text-foreground underline underline-offset-4"

@@ -8,8 +8,9 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Calendar, MapPin, Plus, Sparkles, Trash2, Users } from "lucide-react";
+import { Calendar, MapPin, Pencil, Plus, Sparkles, Trash2, Users } from "lucide-react";
 import { formatDate } from "@/lib/dates";
+import EditTripDialog from "@/components/EditTripDialog";
 import { toast } from "sonner";
 
 const VIBE_COVERS = {
@@ -24,6 +25,7 @@ export default function Dashboard() {
   const [trips, setTrips] = useState([]);
   const [loading, setLoading] = useState(true);
   const [toDelete, setToDelete] = useState(null);
+  const [toEdit, setToEdit] = useState(null);
   const { user } = useAuth();
   const nav = useNavigate();
 
@@ -109,13 +111,24 @@ export default function Dashboard() {
                       </span>
                     )}
                     {!isShared && (
-                      <button
-                        onClick={(e) => { e.preventDefault(); e.stopPropagation(); setToDelete(t); }}
-                        className="absolute top-3 right-3 w-8 h-8 rounded-full bg-black/40 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition"
-                        data-testid={`trip-delete-${t.id}`}
-                      >
-                        <Trash2 size={14} />
-                      </button>
+                      <div className="absolute top-3 right-3 flex gap-1.5 opacity-0 group-hover:opacity-100 transition">
+                        <button
+                          onClick={(e) => { e.preventDefault(); e.stopPropagation(); setToEdit(t); }}
+                          className="w-8 h-8 rounded-full bg-black/40 text-white flex items-center justify-center hover:bg-black/60"
+                          title="Modifica"
+                          data-testid={`trip-edit-${t.id}`}
+                        >
+                          <Pencil size={13} />
+                        </button>
+                        <button
+                          onClick={(e) => { e.preventDefault(); e.stopPropagation(); setToDelete(t); }}
+                          className="w-8 h-8 rounded-full bg-black/40 text-white flex items-center justify-center hover:bg-destructive"
+                          title="Elimina"
+                          data-testid={`trip-delete-${t.id}`}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
                     )}
                   </div>
                   <div className="p-5">
@@ -148,6 +161,8 @@ export default function Dashboard() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <EditTripDialog open={!!toEdit} onClose={() => setToEdit(null)} trip={toEdit} onSaved={load} />
     </div>
   );
 }

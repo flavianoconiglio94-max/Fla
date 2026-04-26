@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { api, API } from "@/lib/api";
 import { toast } from "sonner";
-import { ExternalLink, Save, Sparkles, Star, Trash2, Camera, X } from "lucide-react";
+import { ExternalLink, Save, Sparkles, Star, Trash2, Camera, X, FileText, Plane, Hotel } from "lucide-react";
 
 const TYPES = ["attraction", "restaurant", "bar", "hotel", "transport", "other"];
 const TYPE_LABELS = {
@@ -31,6 +31,13 @@ export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [photos, setPhotos] = useState([]);
   const [photoUploading, setPhotoUploading] = useState(false);
+  const [linkedDocs, setLinkedDocs] = useState([]);
+
+  const sessionToken = (typeof window !== "undefined" && localStorage.getItem("stp_token")) || "";
+  const docRawUrl = (id) => {
+    const u = `${API}/documents/${id}/raw`;
+    return sessionToken ? `${u}?token=${encodeURIComponent(sessionToken)}` : u;
+  };
 
   const loadPhotos = async () => {
     try {
@@ -39,11 +46,19 @@ export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
     } catch {}
   };
 
+  const loadLinkedDocs = async () => {
+    try {
+      const r = await api.get(`/stops/${stop.id}/documents`);
+      setLinkedDocs(r.data || []);
+    } catch {}
+  };
+
   useEffect(() => {
     setForm({ ...stop });
     setPlaceQ(stop.address || "");
     setPlaceSugg([]);
     loadPhotos();
+    loadLinkedDocs();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stop]);
 
@@ -272,6 +287,44 @@ export default function StopDetailDrawer({ stop, onClose, reload, trip }) {
             <Label className="label-caps">Note</Label>
             <Textarea value={form.notes || ""} onChange={e => setForm({ ...form, notes: e.target.value })} rows={4} className="mt-2" data-testid="stop-notes-input" />
           </div>
+        </div>
+
+        {/* Linked documents (tickets, hotel reservations) */}
+        <div className="mt-6" data-testid="stop-linked-docs">
+          <div className="flex items-center justify-between mb-3">
+            <Label className="label-caps">Biglietti & documenti</Label>
+            <span className="text-xs text-muted-foreground">{linkedDocs.length}</span>
+          </div>
+          {linkedDocs.length === 0 ? (
+            <p className="text-xs text-muted-foreground">
+              Nessun biglietto collegato. Vai alla scheda <span className="font-medium">Documenti</span> e usa "Collega a tappa" per agganciare un biglietto a questa tappa.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {linkedDocs.map(d => {
+                const T = d.doc_type === "flight" ? Plane : d.doc_type === "hotel" ? Hotel : FileText;
+                return (
+                  <a
+                    key={d.id}
+                    href={docRawUrl(d.id)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex items-center gap-3 p-3 rounded-2xl border border-border bg-secondary/30 hover:bg-secondary/60 transition"
+                    data-testid={`stop-doc-${d.id}`}
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-[var(--terracotta)]/10 text-[var(--terracotta)] flex items-center justify-center flex-shrink-0">
+                      <T size={16} />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="font-medium text-sm truncate">{d.filename}</div>
+                      <div className="text-xs text-muted-foreground uppercase tracking-wider">{d.doc_type || "documento"}</div>
+                    </div>
+                    <ExternalLink size={14} className="text-muted-foreground flex-shrink-0" />
+                  </a>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Photo Log */}

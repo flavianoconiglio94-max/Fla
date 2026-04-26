@@ -5,8 +5,9 @@ import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
-import { ArrowLeft, Calendar, Compass, Download, MapPin, Sparkles, BookOpen, Users } from "lucide-react";
+import { ArrowLeft, Calendar, Compass, Download, MapPin, Sparkles, BookOpen, Users, Pencil } from "lucide-react";
 import { formatDateRange } from "@/lib/dates";
+import EditTripDialog from "@/components/EditTripDialog";
 import ItineraryView from "@/components/ItineraryView";
 import MapRecap from "@/components/MapRecap";
 import WeatherCard from "@/components/WeatherCard";
@@ -28,6 +29,7 @@ export default function TripHome() {
   const [loading, setLoading] = useState(true);
   const [collabOpen, setCollabOpen] = useState(false);
   const [badgesOpen, setBadgesOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
 
   const loadAll = useCallback(async () => {
     try {
@@ -133,13 +135,24 @@ export default function TripHome() {
                 )}
               </div>
             </div>
-            <Button
-              onClick={() => setCollabOpen(true)}
-              className="rounded-full h-10 bg-white/15 backdrop-blur border border-white/30 text-white hover:bg-white/25"
-              data-testid="trip-invite-btn"
-            >
-              <Users size={14} className="mr-2" /> Invita
-            </Button>
+            <div className="flex items-center gap-2 flex-wrap">
+              {user && trip.user_id === user.user_id && (
+                <Button
+                  onClick={() => setEditOpen(true)}
+                  className="rounded-full h-10 bg-white/15 backdrop-blur border border-white/30 text-white hover:bg-white/25"
+                  data-testid="trip-edit-btn"
+                >
+                  <Pencil size={14} className="mr-2" /> Modifica
+                </Button>
+              )}
+              <Button
+                onClick={() => setCollabOpen(true)}
+                className="rounded-full h-10 bg-white/15 backdrop-blur border border-white/30 text-white hover:bg-white/25"
+                data-testid="trip-invite-btn"
+              >
+                <Users size={14} className="mr-2" /> Invita
+              </Button>
+            </div>
           </div>
         </div>
       </div>
@@ -149,12 +162,12 @@ export default function TripHome() {
         <TripProgress trip={trip} stops={stops} onBadgesClick={() => setBadgesOpen(true)} />
         <Tabs defaultValue="itinerary" className="w-full">
           <div className="flex items-center justify-between flex-wrap gap-3">
-            <TabsList className="glass-nav rounded-full p-1 h-12 flex-wrap" data-testid="trip-tabs">
-              <TabsTrigger value="itinerary" className="rounded-full px-4 sm:px-5 h-10 flex-shrink-0" data-testid="tab-itinerary">Itinerario</TabsTrigger>
-              <TabsTrigger value="map" className="rounded-full px-4 sm:px-5 h-10 flex-shrink-0" data-testid="tab-map">Mappa</TabsTrigger>
-              <TabsTrigger value="expenses" className="rounded-full px-4 sm:px-5 h-10 flex-shrink-0" data-testid="tab-expenses">Spese</TabsTrigger>
-              <TabsTrigger value="weather" className="rounded-full px-4 sm:px-5 h-10 flex-shrink-0" data-testid="tab-weather">Meteo</TabsTrigger>
-              <TabsTrigger value="documents" className="rounded-full px-4 sm:px-5 h-10 flex-shrink-0" data-testid="tab-documents">Documenti</TabsTrigger>
+            <TabsList className="bg-foreground text-background rounded-full p-1 h-auto flex-wrap gap-1 shadow-md" data-testid="trip-tabs">
+              <TabsTrigger value="itinerary" className="rounded-full px-4 sm:px-5 h-9 data-[state=active]:bg-[var(--terracotta)] data-[state=active]:text-white text-background/80 hover:text-background" data-testid="tab-itinerary">Itinerario</TabsTrigger>
+              <TabsTrigger value="map" className="rounded-full px-4 sm:px-5 h-9 data-[state=active]:bg-[var(--terracotta)] data-[state=active]:text-white text-background/80 hover:text-background" data-testid="tab-map">Mappa</TabsTrigger>
+              <TabsTrigger value="expenses" className="rounded-full px-4 sm:px-5 h-9 data-[state=active]:bg-[var(--terracotta)] data-[state=active]:text-white text-background/80 hover:text-background" data-testid="tab-expenses">Spese</TabsTrigger>
+              <TabsTrigger value="weather" className="rounded-full px-4 sm:px-5 h-9 data-[state=active]:bg-[var(--terracotta)] data-[state=active]:text-white text-background/80 hover:text-background" data-testid="tab-weather">Meteo</TabsTrigger>
+              <TabsTrigger value="documents" className="rounded-full px-4 sm:px-5 h-9 data-[state=active]:bg-[var(--terracotta)] data-[state=active]:text-white text-background/80 hover:text-background" data-testid="tab-documents">Documenti</TabsTrigger>
             </TabsList>
             <div className="flex gap-2 items-center">
               <Button onClick={exportDiary} variant="outline" className="rounded-full h-10 border-[var(--terracotta)]/40 text-[var(--terracotta)] hover:bg-[var(--terracotta)]/10" data-testid="trip-diary-btn">
@@ -186,6 +199,7 @@ export default function TripHome() {
 
       <CollaboratorsModal open={collabOpen} onClose={() => setCollabOpen(false)} trip={trip} currentUserId={user?.user_id} />
       <BadgesModal open={badgesOpen} onClose={() => setBadgesOpen(false)} />
+      <EditTripDialog open={editOpen} onClose={() => setEditOpen(false)} trip={trip} onSaved={loadAll} />
     </div>
   );
 }
