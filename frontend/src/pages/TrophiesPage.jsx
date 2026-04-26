@@ -3,6 +3,7 @@ import Navbar from "@/components/Navbar";
 import { api } from "@/lib/api";
 import { Compass, Map, UtensilsCrossed, Moon, Sun, Trophy, PiggyBank, Camera, Wand2, ListChecks, Lock, Sunrise, Flame, Footprints, Globe, BookOpen, Users, Award } from "lucide-react";
 import { Link } from "react-router-dom";
+import { formatDate } from "@/lib/dates";
 
 const ICON_MAP = {
   Compass, Map, UtensilsCrossed, Moon, Sun, Trophy, PiggyBank, Camera, Wand2,
@@ -79,7 +80,7 @@ export default function TrophiesPage() {
                         <div className="font-display text-base font-semibold">{b.name}</div>
                         <p className="text-[11px] text-muted-foreground mt-1 leading-tight">{b.description}</p>
                         <p className="text-[10px] text-muted-foreground mt-2 font-mono">
-                          {(b.unlocked_at || "").slice(0, 10)}
+                          {formatDate(b.unlocked_at)}
                         </p>
                       </div>
                     );

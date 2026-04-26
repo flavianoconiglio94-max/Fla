@@ -6,6 +6,14 @@
 
 @import 'leaflet/dist/leaflet.css';
 
+/* Lock horizontal scroll site-wide; allow only vertical scroll. */
+html, body, #root {
+  max-width: 100%;
+  overflow-x: hidden;
+}
+* { box-sizing: border-box; }
+img, video, canvas { max-width: 100%; height: auto; }
+
 :root {
   --background: 40 20% 97%;
   --foreground: 0 0% 10%;

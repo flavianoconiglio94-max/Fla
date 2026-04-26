@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, Calendar, Compass, Download, MapPin, Sparkles, BookOpen, Users } from "lucide-react";
+import { formatDateRange } from "@/lib/dates";
 import ItineraryView from "@/components/ItineraryView";
 import MapRecap from "@/components/MapRecap";
 import WeatherCard from "@/components/WeatherCard";
@@ -123,7 +124,7 @@ export default function TripHome() {
               <h1 className="font-display text-5xl sm:text-6xl tracking-tight mt-1">{trip.title}</h1>
               <div className="mt-2 flex flex-wrap gap-4 text-white/85 text-sm">
                 <span className="flex items-center gap-1"><MapPin size={14} /> {trip.destination}</span>
-                {trip.start_date && <span className="flex items-center gap-1"><Calendar size={14} /> {trip.start_date} → {trip.end_date || "?"}</span>}
+                {trip.start_date && <span className="flex items-center gap-1"><Calendar size={14} /> {formatDateRange(trip.start_date, trip.end_date)}</span>}
                 <span className="flex items-center gap-1"><Compass size={14} /> {stops.length} tappe</span>
                 {user && trip.user_id !== user.user_id && (
                   <span className="flex items-center gap-1 bg-white/20 backdrop-blur px-2 py-0.5 rounded-full text-xs" data-testid="trip-shared-badge">
@@ -144,16 +145,16 @@ export default function TripHome() {
       </div>
 
       {/* Tabs */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 -mt-6 pb-20 relative z-20" data-testid="trip-home">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 -mt-6 pb-20 relative z-20 min-w-0 overflow-x-hidden" data-testid="trip-home">
         <TripProgress trip={trip} stops={stops} onBadgesClick={() => setBadgesOpen(true)} />
         <Tabs defaultValue="itinerary" className="w-full">
           <div className="flex items-center justify-between flex-wrap gap-3">
-            <TabsList className="glass-nav rounded-full p-1 h-12" data-testid="trip-tabs">
-              <TabsTrigger value="itinerary" className="rounded-full px-5 h-10" data-testid="tab-itinerary">Itinerario</TabsTrigger>
-              <TabsTrigger value="map" className="rounded-full px-5 h-10" data-testid="tab-map">Mappa</TabsTrigger>
-              <TabsTrigger value="expenses" className="rounded-full px-5 h-10" data-testid="tab-expenses">Spese</TabsTrigger>
-              <TabsTrigger value="weather" className="rounded-full px-5 h-10" data-testid="tab-weather">Meteo</TabsTrigger>
-              <TabsTrigger value="documents" className="rounded-full px-5 h-10" data-testid="tab-documents">Documenti</TabsTrigger>
+            <TabsList className="glass-nav rounded-full p-1 h-12 flex-wrap" data-testid="trip-tabs">
+              <TabsTrigger value="itinerary" className="rounded-full px-4 sm:px-5 h-10 flex-shrink-0" data-testid="tab-itinerary">Itinerario</TabsTrigger>
+              <TabsTrigger value="map" className="rounded-full px-4 sm:px-5 h-10 flex-shrink-0" data-testid="tab-map">Mappa</TabsTrigger>
+              <TabsTrigger value="expenses" className="rounded-full px-4 sm:px-5 h-10 flex-shrink-0" data-testid="tab-expenses">Spese</TabsTrigger>
+              <TabsTrigger value="weather" className="rounded-full px-4 sm:px-5 h-10 flex-shrink-0" data-testid="tab-weather">Meteo</TabsTrigger>
+              <TabsTrigger value="documents" className="rounded-full px-4 sm:px-5 h-10 flex-shrink-0" data-testid="tab-documents">Documenti</TabsTrigger>
             </TabsList>
             <div className="flex gap-2 items-center">
               <Button onClick={exportDiary} variant="outline" className="rounded-full h-10 border-[var(--terracotta)]/40 text-[var(--terracotta)] hover:bg-[var(--terracotta)]/10" data-testid="trip-diary-btn">

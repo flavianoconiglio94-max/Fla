@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { Users, Compass, MapPin, Calendar } from "lucide-react";
+import { formatDateRange } from "@/lib/dates";
 
 /**
  * Supports TWO URL shapes:
@@ -91,7 +92,7 @@ export default function JoinTrip() {
               <h1 className="font-display text-4xl sm:text-5xl tracking-tight">{preview.title}</h1>
               <div className="mt-3 flex flex-wrap gap-4 text-sm text-muted-foreground">
                 {preview.destination && <span className="flex items-center gap-1"><MapPin size={14} /> {preview.destination}</span>}
-                {preview.start_date && <span className="flex items-center gap-1"><Calendar size={14} /> {preview.start_date} → {preview.end_date || "?"}</span>}
+                {preview.start_date && <span className="flex items-center gap-1"><Calendar size={14} /> {formatDateRange(preview.start_date, preview.end_date)}</span>}
                 {preview.vibe && <span className="label-caps">{preview.vibe}</span>}
               </div>
               <p className="mt-6 text-sm text-muted-foreground leading-relaxed">

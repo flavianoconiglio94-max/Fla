@@ -22,7 +22,7 @@ export default function TripProgress({ trip, stops, onBadgesClick }) {
 
   return (
     <div
-      className="sticky top-[64px] z-30 -mx-4 sm:mx-0 mb-6 rounded-none sm:rounded-full border border-border bg-background/90 backdrop-blur-md px-4 sm:px-6 py-3 flex items-center gap-4 sm:gap-6 overflow-x-auto"
+      className="sticky top-[64px] z-30 mb-6 rounded-2xl sm:rounded-full border border-border bg-background/90 backdrop-blur-md px-4 sm:px-6 py-3 flex items-center gap-4 sm:gap-6 flex-wrap"
       data-testid="trip-progress"
     >
       {/* Stops */}

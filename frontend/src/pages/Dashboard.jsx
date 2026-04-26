@@ -9,6 +9,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Calendar, MapPin, Plus, Sparkles, Trash2, Users } from "lucide-react";
+import { formatDate } from "@/lib/dates";
 import { toast } from "sonner";
 
 const VIBE_COVERS = {
@@ -121,7 +122,7 @@ export default function Dashboard() {
                     <h3 className="font-display text-2xl tracking-tight">{t.title}</h3>
                     <div className="mt-2 flex items-center gap-4 text-sm text-muted-foreground">
                       <span className="flex items-center gap-1"><MapPin size={14} /> {t.destination}</span>
-                      {t.start_date && <span className="flex items-center gap-1"><Calendar size={14} /> {t.start_date}</span>}
+                      {t.start_date && <span className="flex items-center gap-1"><Calendar size={14} /> {formatDate(t.start_date)}</span>}
                     </div>
                   </div>
                 </Link>

@@ -190,195 +190,206 @@ export default function ItineraryView({ trip, stops, days, conflicts, reload }) 
   };
 
   return (
-    <div className="grid lg:grid-cols-[220px_1fr] gap-8" data-testid="itinerary-view">
-      {/* Days sidebar */}
-      <aside className="space-y-2">
-        <p className="label-caps mb-3">Giorni</p>
-        {days.map(d => (
-          <button
-            key={d}
-            onClick={() => setActiveDay(d)}
-            className={`w-full text-left px-4 py-3 rounded-2xl transition flex items-center justify-between ${activeDay === d ? "bg-foreground text-background" : "bg-card border border-border hover:border-[var(--terracotta)]/50"}`}
-            data-testid={`day-tab-${d}`}
-          >
-            <span className="font-display text-xl">Giorno {d}</span>
-            <span className={`text-xs ${activeDay === d ? "text-background/70" : "text-muted-foreground"}`}>{stops.filter(s => s.day === d).length} tappe</span>
-          </button>
-        ))}
-      </aside>
-
-      {/* Day content */}
-      <div className="space-y-6 min-w-0">
-        <div className="flex items-center justify-between flex-wrap gap-3">
-          <div>
-            <p className="label-caps">Giorno {activeDay}</p>
-            <h2 className="font-display text-3xl tracking-tight">Il tuo percorso</h2>
-          </div>
-          <div className="flex gap-2 flex-wrap items-center">
-            <div className="hidden md:flex items-center gap-3 px-4 h-10 rounded-full bg-secondary/60 border border-border" data-testid="buffer-control">
-              <span className="label-caps text-[10px]">Margine</span>
-              <div className="w-28">
-                <Slider
-                  value={[bufferMin]}
-                  onValueChange={(v) => setBufferMin(v[0])}
-                  min={0}
-                  max={10}
-                  step={1}
-                  data-testid="buffer-slider"
-                />
+    <div className="space-y-3 min-w-0 max-w-full" data-testid="itinerary-view">
+      {days.map(d => {
+        const isActive = activeDay === d;
+        const dStops = stops.filter(x => x.day === d).sort((a, b) => a.order - b.order);
+        const dConflicts = conflicts.filter(c => c.day === d);
+        return (
+          <section key={d} className="rounded-3xl border border-border bg-card overflow-hidden">
+            <button
+              onClick={() => setActiveDay(isActive ? null : d)}
+              className={`w-full flex items-center justify-between gap-3 px-4 sm:px-5 py-4 text-left transition ${isActive ? "bg-foreground text-background" : "hover:bg-secondary/40"}`}
+              data-testid={`day-tab-${d}`}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <span className={`font-display text-2xl sm:text-3xl tracking-tight`}>Giorno {d}</span>
+                {dConflicts.length > 0 && (
+                  <span className="hidden sm:inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300">
+                    <AlertTriangle size={11} /> {dConflicts.length} conflitto{dConflicts.length > 1 ? "i" : ""}
+                  </span>
+                )}
               </div>
-              <span className="font-mono text-xs w-10 text-right" data-testid="buffer-value">{bufferMin}m</span>
-            </div>
-            <Button variant="outline" onClick={optimize} className="rounded-full" data-testid="optimize-route-btn">
-              <Wand2 size={14} className="mr-2" /> Ottimizza
-            </Button>
-            <Button onClick={askAi} className="rounded-full bg-[var(--ocean)] hover:bg-[#24486B] text-white" disabled={loadingAi} data-testid="ai-next-stop-btn">
-              <Sparkles size={14} className="mr-2" /> {loadingAi ? "Sto pensando..." : "AI suggerisce"}
-            </Button>
-          </div>
-        </div>
+              <div className="flex items-center gap-3 flex-shrink-0">
+                <span className={`text-xs font-mono ${isActive ? "text-background/70" : "text-muted-foreground"}`}>{dStops.length} tappe</span>
+                <span className={`transition-transform ${isActive ? "rotate-180" : ""}`}>▾</span>
+              </div>
+            </button>
 
-        {dayConflicts.length > 0 && (
-          <div className="rounded-2xl border border-amber-400/40 bg-amber-50 dark:bg-amber-950/30 p-4" data-testid="conflicts-panel">
-            <div className="flex items-center gap-2 font-medium">
-              <AlertTriangle size={16} className="text-amber-600" />
-              {dayConflicts.length} conflitto orario{dayConflicts.length > 1 ? "" : ""} in questo giorno
-            </div>
-            <ul className="mt-2 text-sm text-muted-foreground space-y-1">
-              {dayConflicts.map((c, i) => (
-                <li key={i}>
-                  Il viaggio richiede <span className="font-mono">{c.travel_min}m</span> ma l'intervallo è <span className="font-mono">{c.gap_min}m</span> — servono <span className="font-mono">{c.overshoot_min}m</span> in più.
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-
-        {/* Stops list */}
-        <div className="rounded-3xl border border-border bg-card p-2 sm:p-4">
-          {dayStops.length === 0 ? (
-            <div className="py-12 text-center text-muted-foreground">
-              <p>Nessuna tappa ancora per il Giorno {activeDay}.</p>
-              <p className="text-sm mt-1">Usa la ricerca qui sotto o clicca "AI suggerisce" per iniziare.</p>
-            </div>
-          ) : (
-            <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-              <SortableContext items={dayStops.map(s => s.id)} strategy={verticalListSortingStrategy}>
-                {dayStops.map((s, idx) => (
-                  <React.Fragment key={s.id}>
-                    <SortableStop
-                      stop={s}
-                      index={idx}
-                      next={dayStops[idx + 1]}
-                      transport={trip.preferred_transport}
-                      trip={trip}
-                      onOpen={() => setSelected(s)}
-                      onToggleCheckin={() => toggleCheckin(s)}
-                      onToggleSuggest={() => setSuggestFor(suggestFor === s.id ? null : s.id)}
-                      suggestOpen={suggestFor === s.id}
-                    />
-                    {suggestFor === s.id && s.checked_in && (
-                      <div className="ml-12 my-3" data-testid={`suggest-inline-${s.id}`}>
-                        <ContextualSuggest
-                          trip={trip}
-                          nearStopId={s.id}
-                          day={activeDay}
-                          onAdded={() => { setSuggestFor(null); reload(); }}
-                          onClose={() => setSuggestFor(null)}
+            {isActive && (
+              <div className="px-3 sm:px-5 pb-5 pt-2 space-y-5 min-w-0">
+                {/* Controls */}
+                <div className="flex items-center justify-between flex-wrap gap-3">
+                  <p className="label-caps">Il tuo percorso</p>
+                  <div className="flex gap-2 flex-wrap items-center">
+                    <div className="hidden md:flex items-center gap-3 px-4 h-10 rounded-full bg-secondary/60 border border-border" data-testid="buffer-control">
+                      <span className="label-caps text-[10px]">Margine</span>
+                      <div className="w-28">
+                        <Slider
+                          value={[bufferMin]}
+                          onValueChange={(v) => setBufferMin(v[0])}
+                          min={0}
+                          max={10}
+                          step={1}
+                          data-testid="buffer-slider"
                         />
                       </div>
-                    )}
-                  </React.Fragment>
-                ))}
-              </SortableContext>
-            </DndContext>
-          )}
-        </div>
-
-        {/* Add stop */}
-        <div className="rounded-3xl border border-dashed border-border bg-card/50 p-4 sm:p-5" data-testid="add-stop-panel">
-          <p className="label-caps mb-3">Aggiungi una tappa al Giorno {activeDay}</p>
-          <div className="grid sm:grid-cols-[120px_1fr_1fr_auto] gap-3 items-start">
-            <Input
-              type="time"
-              step="300"
-              value={addingTime}
-              onChange={e => setAddingTime(e.target.value)}
-              className="h-11 rounded-xl"
-              data-testid="add-stop-time"
-            />
-            <Input
-              placeholder="Nome (es. Pranzo con Maria)"
-              value={addingName}
-              onChange={e => setAddingName(e.target.value)}
-              className="h-11 rounded-xl"
-              data-testid="add-stop-name"
-            />
-            <div className="relative">
-              <Input
-                placeholder="Posizione esatta (ristoranti, hotel, attrazioni…)"
-                value={addingPlaceQ}
-                onChange={e => searchPlace(e.target.value)}
-                className={`h-11 rounded-xl ${addingPlace ? "border-[var(--sage)]" : ""}`}
-                data-testid="add-stop-place"
-              />
-              {addingPlace && (
-                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-[var(--sage)] font-mono">✓ fissato</span>
-              )}
-              {addingSuggestions.length > 0 && (
-                <div className="absolute z-20 left-0 right-0 mt-1 rounded-xl border border-border bg-popover shadow-lg max-h-80 overflow-y-auto">
-                  {addingSuggestions.map((p, i) => (
-                    <button
-                      key={i}
-                      type="button"
-                      onClick={() => pickPlace(p)}
-                      className="block w-full text-left px-4 py-2.5 text-sm hover:bg-secondary border-b border-border last:border-0"
-                      data-testid={`add-stop-sugg-${i}`}
-                    >
-                      <div className="flex items-center gap-2">
-                        <span className="font-medium truncate">{p.name}</span>
-                        {p.type && <span className="text-[10px] uppercase tracking-wider text-[var(--terracotta)] bg-[var(--terracotta)]/10 px-1.5 py-0.5 rounded whitespace-nowrap">{p.type}</span>}
-                        {p.rating && (
-                          <span className="ml-auto flex items-center gap-0.5 text-xs text-amber-600 whitespace-nowrap">
-                            <span className="fill-current">★</span> {p.rating.toFixed(1)}
-                            {p.user_ratings_total && <span className="text-muted-foreground">({p.user_ratings_total > 999 ? `${Math.round(p.user_ratings_total/1000)}k` : p.user_ratings_total})</span>}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-xs text-muted-foreground line-clamp-1 mt-0.5">{p.display_name}</div>
-                    </button>
-                  ))}
+                      <span className="font-mono text-xs w-10 text-right" data-testid="buffer-value">{bufferMin}m</span>
+                    </div>
+                    <Button variant="outline" onClick={optimize} className="rounded-full" data-testid="optimize-route-btn">
+                      <Wand2 size={14} className="mr-2" /> Ottimizza
+                    </Button>
+                    <Button onClick={askAi} className="rounded-full bg-[var(--ocean)] hover:bg-[#24486B] text-white" disabled={loadingAi} data-testid="ai-next-stop-btn">
+                      <Sparkles size={14} className="mr-2" /> {loadingAi ? "Sto pensando..." : "AI suggerisce"}
+                    </Button>
+                  </div>
                 </div>
-              )}
-            </div>
-            <Button onClick={addStop} disabled={!addingName.trim()} className="h-11 rounded-xl bg-foreground text-background" data-testid="add-stop-btn">
-              <Plus size={14} className="mr-1" /> Aggiungi
-            </Button>
-          </div>
-          <p className="text-xs text-muted-foreground mt-2">
-            <span className="font-medium">Nome</span> è ciò che vedrai nell'itinerario. <span className="font-medium">Posizione</span> cerca ristoranti, hotel, attrazioni e indirizzi (abilita routing e pin mappa).
-          </p>
-        </div>
 
-        {/* AI suggestions */}
-        {aiSuggestions && aiSuggestions.length > 0 && (
-          <div className="rounded-3xl border border-border bg-gradient-to-br from-[var(--sand)]/40 to-transparent p-5" data-testid="ai-suggestions-panel">
-            <p className="label-caps mb-3">Suggerimenti AI · {VIBES_BADGES[trip.vibe]}</p>
-            <div className="grid sm:grid-cols-3 gap-3">
-              {aiSuggestions.map((s, i) => (
-                <div key={i} className="rounded-2xl bg-background border border-border p-4">
-                  <div className="text-xs uppercase tracking-wider text-muted-foreground">{s.type}</div>
-                  <div className="font-display text-xl mt-1">{s.name}</div>
-                  <p className="text-sm text-muted-foreground mt-1 line-clamp-3">{s.reason}</p>
-                  <Button size="sm" onClick={() => addAiSuggestion(s)} className="mt-3 rounded-full bg-[var(--terracotta)] hover:bg-[#C46B4D] text-white" data-testid={`ai-sugg-add-${i}`}>
-                    <Plus size={12} className="mr-1" /> Aggiungi
-                  </Button>
+                {dConflicts.length > 0 && (
+                  <div className="rounded-2xl border border-amber-400/40 bg-amber-50 dark:bg-amber-950/30 p-4" data-testid="conflicts-panel">
+                    <div className="flex items-center gap-2 font-medium">
+                      <AlertTriangle size={16} className="text-amber-600" />
+                      {dConflicts.length} conflitto orario{dConflicts.length > 1 ? "i" : ""} in questo giorno
+                    </div>
+                    <ul className="mt-2 text-sm text-muted-foreground space-y-1">
+                      {dConflicts.map((c, i) => (
+                        <li key={i}>
+                          Il viaggio richiede <span className="font-mono">{c.travel_min}m</span> ma l'intervallo è <span className="font-mono">{c.gap_min}m</span> — servono <span className="font-mono">{c.overshoot_min}m</span> in più.
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {/* Stops list */}
+                <div className="rounded-2xl border border-border bg-background/60 p-2 sm:p-3 min-w-0">
+                  {dStops.length === 0 ? (
+                    <div className="py-10 text-center text-muted-foreground">
+                      <p>Nessuna tappa ancora per il Giorno {d}.</p>
+                      <p className="text-sm mt-1">Usa la ricerca qui sotto o clicca "AI suggerisce" per iniziare.</p>
+                    </div>
+                  ) : (
+                    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+                      <SortableContext items={dStops.map(s => s.id)} strategy={verticalListSortingStrategy}>
+                        {dStops.map((s, idx) => (
+                          <React.Fragment key={s.id}>
+                            <SortableStop
+                              stop={s}
+                              index={idx}
+                              next={dStops[idx + 1]}
+                              transport={trip.preferred_transport}
+                              trip={trip}
+                              onOpen={() => setSelected(s)}
+                              onToggleCheckin={() => toggleCheckin(s)}
+                              onToggleSuggest={() => setSuggestFor(suggestFor === s.id ? null : s.id)}
+                              suggestOpen={suggestFor === s.id}
+                            />
+                            {suggestFor === s.id && s.checked_in && (
+                              <div className="ml-12 my-3" data-testid={`suggest-inline-${s.id}`}>
+                                <ContextualSuggest
+                                  trip={trip}
+                                  nearStopId={s.id}
+                                  day={d}
+                                  onAdded={() => { setSuggestFor(null); reload(); }}
+                                  onClose={() => setSuggestFor(null)}
+                                />
+                              </div>
+                            )}
+                          </React.Fragment>
+                        ))}
+                      </SortableContext>
+                    </DndContext>
+                  )}
                 </div>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
+
+                {/* Add stop */}
+                <div className="rounded-2xl border border-dashed border-border bg-card/50 p-4 sm:p-5 min-w-0" data-testid="add-stop-panel">
+                  <p className="label-caps mb-3">Aggiungi una tappa al Giorno {d}</p>
+                  <div className="grid sm:grid-cols-[120px_1fr_1fr_auto] gap-3 items-start min-w-0">
+                    <Input
+                      type="time"
+                      step="300"
+                      value={addingTime}
+                      onChange={e => setAddingTime(e.target.value)}
+                      className="h-11 rounded-xl"
+                      data-testid="add-stop-time"
+                    />
+                    <Input
+                      placeholder="Nome (es. Pranzo con Maria)"
+                      value={addingName}
+                      onChange={e => setAddingName(e.target.value)}
+                      className="h-11 rounded-xl min-w-0"
+                      data-testid="add-stop-name"
+                    />
+                    <div className="relative min-w-0">
+                      <Input
+                        placeholder="Posizione esatta (ristoranti, hotel, attrazioni…)"
+                        value={addingPlaceQ}
+                        onChange={e => searchPlace(e.target.value)}
+                        className={`h-11 rounded-xl ${addingPlace ? "border-[var(--sage)]" : ""}`}
+                        data-testid="add-stop-place"
+                      />
+                      {addingPlace && (
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-[var(--sage)] font-mono">✓ fissato</span>
+                      )}
+                      {addingSuggestions.length > 0 && (
+                        <div className="absolute z-20 left-0 right-0 mt-1 rounded-xl border border-border bg-popover shadow-lg max-h-80 overflow-y-auto">
+                          {addingSuggestions.map((p, i) => (
+                            <button
+                              key={i}
+                              type="button"
+                              onClick={() => pickPlace(p)}
+                              className="block w-full text-left px-4 py-2.5 text-sm hover:bg-secondary border-b border-border last:border-0"
+                              data-testid={`add-stop-sugg-${i}`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="font-medium truncate">{p.name}</span>
+                                {p.type && <span className="text-[10px] uppercase tracking-wider text-[var(--terracotta)] bg-[var(--terracotta)]/10 px-1.5 py-0.5 rounded whitespace-nowrap">{p.type}</span>}
+                                {p.rating && (
+                                  <span className="ml-auto flex items-center gap-0.5 text-xs text-amber-600 whitespace-nowrap">
+                                    <span className="fill-current">★</span> {p.rating.toFixed(1)}
+                                    {p.user_ratings_total && <span className="text-muted-foreground">({p.user_ratings_total > 999 ? `${Math.round(p.user_ratings_total/1000)}k` : p.user_ratings_total})</span>}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-xs text-muted-foreground line-clamp-1 mt-0.5">{p.display_name}</div>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <Button onClick={addStop} disabled={!addingName.trim()} className="h-11 rounded-xl bg-foreground text-background" data-testid="add-stop-btn">
+                      <Plus size={14} className="mr-1" /> Aggiungi
+                    </Button>
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-2">
+                    <span className="font-medium">Nome</span> è ciò che vedrai nell'itinerario. <span className="font-medium">Posizione</span> cerca ristoranti, hotel, attrazioni e indirizzi (abilita routing e pin mappa).
+                  </p>
+                </div>
+
+                {/* AI suggestions */}
+                {aiSuggestions && aiSuggestions.length > 0 && (
+                  <div className="rounded-2xl border border-border bg-gradient-to-br from-[var(--sand)]/40 to-transparent p-5" data-testid="ai-suggestions-panel">
+                    <p className="label-caps mb-3">Suggerimenti AI · {VIBES_BADGES[trip.vibe]}</p>
+                    <div className="grid sm:grid-cols-3 gap-3">
+                      {aiSuggestions.map((s, i) => (
+                        <div key={i} className="rounded-2xl bg-background border border-border p-4 min-w-0">
+                          <div className="text-xs uppercase tracking-wider text-muted-foreground">{s.type}</div>
+                          <div className="font-display text-xl mt-1 break-words">{s.name}</div>
+                          <p className="text-sm text-muted-foreground mt-1 line-clamp-3">{s.reason}</p>
+                          <Button size="sm" onClick={() => addAiSuggestion(s)} className="mt-3 rounded-full bg-[var(--terracotta)] hover:bg-[#C46B4D] text-white" data-testid={`ai-sugg-add-${i}`}>
+                            <Plus size={12} className="mr-1" /> Aggiungi
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        );
+      })}
 
       {selected && (
         <StopDetailDrawer stop={selected} onClose={() => setSelected(null)} reload={reload} trip={trip} />
